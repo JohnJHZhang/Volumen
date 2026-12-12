@@ -224,7 +224,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.10.0');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.11.0');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -720,7 +720,7 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.10.0');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.11.0');
     /*
      * 左下角外链统一走系统浏览器。
      * 不用 <a target="_blank">：Electron 里会新开一个应用内窗口，

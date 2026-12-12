@@ -26,18 +26,11 @@
     <!-- ============ 侧栏 ============ -->
     <aside class="sidebar" id="sidebar">
       <!--
-        v1.10.0（#10）：重做左侧顶部品牌区。
-        原来只有两行纯文字，顶在侧栏最上方显得单薄；现在加一个卷轴徽标，
-        名称用轻微渐变、副标题加字距，整块作为一个「标识」而不是两行字。
+        v1.11.0（#2）：去掉左侧顶部的圆角徽标图标，只保留文字标识。
+        徽标去掉后品牌区不再需要横向对齐，改为纯文字块；
+        上下留白重新配比，让名称与下方导航之间不再顶在一起。
       -->
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M5.5 4.2h9.2a2.3 2.3 0 0 1 2.3 2.3v13.3"/>
-            <path d="M5.5 4.2A2.3 2.3 0 0 0 3.2 6.5v11.4a2.3 2.3 0 0 0 2.3 2.3h11.5"/>
-            <path d="M7.6 8.2h5.4M7.6 11.4h5.4M7.6 14.6h3.4"/>
-          </svg>
-        </div>
         <div class="brand-text">
           <div class="name">竹卷<span class="dot-sep">·</span><span class="latin">Volumen</span></div>
           <div class="sub" data-i18n="app.tagline">阅读，是一种秩序</div>
@@ -107,7 +100,7 @@
         <div class="author-box">
           <div class="au-line">
             <span class="au-copy">©</span><span class="au-id">JohnJHZhang</span>
-            <span class="au-ver" id="appVersion">v1.10.0</span>
+            <span class="au-ver" id="appVersion">v1.11.0</span>
           </div>
           <a class="au-link" id="auGithub" href="https://github.com/JohnJHZhang/Volumen" title="github.com/JohnJHZhang/Volumen">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
@@ -428,16 +421,11 @@
                     </div>
                   </div>
   
-                  <div class="src-search" style="margin-top:2px">
-                    <div class="head">
-                      <input id="zlibKw" type="text" data-i18n-ph="zlib.searchPlaceholder" placeholder="书名、作者或 ISBN">
-                      <button class="btn primary" id="zlibSearchBtn">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
-                        <span data-i18n="zlib.search">搜索并下载</span>
-                      </button>
-                    </div>
-                    <div id="zlibResults"></div>
-                  </div>
+                  <!--
+                    v1.11.0（#3）：移除「搜索并下载」区块。
+                    登录 Z-Library 只用于取证与下载，检索入口统一收敛到左侧
+                    「搜索」模块（那边能跨书源聚合，也包括 Z-Library）。
+                  -->
                 </div>
               </div>
   
@@ -646,17 +634,12 @@
                     </div>
                   </div>
   
-                  <div class="src-search">
-                    <div class="head">
-                      <input id="srcSearchInput" type="text" placeholder="输入书名或作者，回车搜索">
-                      <select class="select" id="srcSearchScope"></select>
-                      <button class="btn primary" id="srcSearchBtn">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
-                        <span data-i18n="src.search">搜索书籍</span>
-                      </button>
-                    </div>
-                    <div id="srcResults"></div>
-                  </div>
+                  <!--
+                    v1.11.0（#3）：移除本页的「搜索书籍」框。
+                    书源搜书统一由左侧「搜索」模块承担（可跨全部书源聚合），
+                    这里再放一个只能搜单个/全部书源的同类入口，功能重复、
+                    还把「书源管理」这一页的职责搅浑。本页只做管理。
+                  -->
   
           </div>
         </div>
@@ -1101,7 +1084,7 @@
                 <div class="about-card">
                   <div class="about-logo"><img src="../assets/logo-256.png" alt="竹卷 · Volumen"></div>
                   <div class="about-name">竹卷 · Volumen</div>
-                  <div class="about-ver" id="aboutVer">v1.10.0</div>
+                  <div class="about-ver" id="aboutVer">v1.11.0</div>
                   <div class="about-desc" data-i18n="set.privacy">所有书籍与设置均保存在本机，不上传任何数据。</div>
                   <div class="about-meta" id="aboutMeta"></div>
                 </div>

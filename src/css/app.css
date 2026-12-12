@@ -223,34 +223,30 @@ body.has-wp .titlebar {
 .sidebar > .brand > * { -webkit-app-region: drag; pointer-events: none; }
 .app.sidebar-collapsed .sidebar { width: 0; opacity: 0; padding: 0; overflow: hidden; border: none; }
 
-/* v1.8.0：品牌区只剩文字，改为纵向排列 */
+/*
+ * v1.11.0（#2）：品牌区改为纯文字，重新配比上下留白。
+ *
+ * 原来的 4px/14px + 固定 58px 高，在去掉徽标后会让名称贴着侧栏顶部、
+ * 又和下方导航挤在一起——徽标在时靠 27px 的高度撑住了视觉重量，
+ * 徽标一撤，纵向节奏就散了。这里改成靠 padding 建立节奏：
+ *   上 26px（给 macOS 交通灯 y=16/~14px 让位，否则名称会被压到按钮下方）
+ *   下 18px（名称块与第一条导航之间的呼吸）
+ * 不再写死 height，让内容自己撑开，换了字体也不会错位。
+ */
 .brand {
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 9px;
-  padding: 4px 8px 14px;
-  height: 58px;
+  padding: 26px 8px 18px;
   min-width: 0;
 }
 /*
  * v1.10.0（#10）：品牌区重做。
- * 加一个卷轴徽标（自带渐变底 + 细描边），名称用深色到品牌色的轻微渐变，
- * 副标题拉开字距。整块高度从 54 提到 58，和下方导航留出呼吸感。
+ * v1.11.0（#2）：徽标已移除（.brand-mark 相关样式不再使用）。
+ * 名称用深色到浅色的层次、副标题拉开字距，仍然作为一个「标识」存在。
  */
-.brand-mark {
-  flex: 0 0 auto;
-  width: 27px; height: 27px;
-  border-radius: 8px;
-  display: grid; place-items: center;
-  color: #fff;
-  background: linear-gradient(145deg, var(--accent), color-mix(in srgb, var(--accent) 62%, #1c1c1e));
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, .14),
-    inset 0 1px 0 rgba(255, 255, 255, .26);
-}
-.brand-mark svg { width: 15px; height: 15px; }
-.brand-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.brand-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 /* v1.8.0：品牌区不再使用字母图标方块，只保留名称文字 */
 .brand .name {
   font-size: 15px; font-weight: 700; letter-spacing: -0.015em;
@@ -272,7 +268,7 @@ body.has-wp .titlebar {
   letter-spacing: 0.09em; margin-top: 1px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-/* 侧栏收窄时只留徽标，文字整体隐藏，避免被截成半截字 */
+/* 侧栏收窄时文字整体隐藏，避免被截成半截字 */
 .app.sidebar-collapsed .brand { justify-content: center; padding-left: 0; padding-right: 0; }
 
 .nav-group { display: flex; flex-direction: column; gap: 1px; }
@@ -1097,21 +1093,7 @@ html[data-theme="dark"] .chip.warn { color: #e0b354; }
 .switch.on { background: var(--accent); }
 .switch.on::after { transform: translateX(14px); }
 
-.src-search {
-  margin-top: 20px;
-  padding: 15px;
-  border-radius: 13px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-sm);
-}
-.src-search .head { display: flex; gap: 8px; margin-bottom: 12px; }
-.src-search .head input {
-  flex: 1 1 auto; height: 32px; padding: 0 12px;
-  border-radius: 8px; border: 1px solid var(--line-strong);
-  background: var(--bg); outline: none; font-size: 12.5px;
-}
-.src-search .head input:focus { border-color: var(--accent-ring); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* v1.11.0（#3）：.src-search 随书源页搜书框一起移除，此处不再保留样式 */
 
 .result-item {
   display: flex; gap: 12px; align-items: center;

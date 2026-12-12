@@ -242,14 +242,10 @@
       }).join('');
     }
 
-    // 搜索范围下拉（只列出启用的书源）
-    const sel = $('#srcSearchScope');
-    if (sel) {
-      sel.innerHTML = `<option value="all">${esc(t('filter.all'))}</option>` +
-        arr.filter((s) => s.enabled !== false)
-          .map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
-      sel.value = SRC.scope;
-    }
+    /*
+     * v1.11.0（#3）：搜索范围下拉随「搜索书籍」框一起移除。
+     * 这里原先往 #srcSearchScope 灌启用中的书源列表，节点没了就只剩空转。
+     */
     updateDelBtn();
   };
 
@@ -260,12 +256,23 @@
     btn.textContent = `${t('src.deleteSelected')} (${n})`;
   }
 
+  /**
+   * 全局「导入 → 导入书源…」的落地位置。
+   *
+   * v1.11.0（#1）：这里原来调的是 showPane('list')，跳的是「已导入书源」
+   * —— 一个只做管理的页面，连导入控件都没有，用户点「导入书源」反被送去
+   * 看自己已有的书源列表。改为跳「导入新书源」二级页，并把「从网址导入」
+   * 那条表单直接展开、光标落到输入框，点一次就能开始填。
+   */
   SRC.focusImport = function () {
     App.goto('sources');
-    showPane('list');
-    $('#srcPanelPaste').classList.remove('on');
-    $('#srcPanelUrl').classList.add('on');
-    setTimeout(() => $('#srcUrlInput').focus(), 60);
+    if (window.TOOLS && TOOLS.showPanel) TOOLS.showPanel('new');
+    /* showPanel('new') 会把三个子面板都收起，这里再把「从网址导入」拉起来 */
+    const paste = $('#srcPanelPaste');
+    if (paste) paste.classList.remove('on');
+    const url = $('#srcPanelUrl');
+    if (url) url.classList.add('on');
+    setTimeout(() => { const n = $('#srcUrlInput'); if (n) n.focus(); }, 80);
   };
 
   /* ------- 导入预览 ------- */
@@ -531,34 +538,13 @@
       }
     });
 
-    // 搜索
-    const doSearch = async () => {
-      const kw = $('#srcSearchInput').value.trim();
-      if (!kw) return;
-      SRC.scope = $('#srcSearchScope').value;
-      const pool = sources().filter((s) => s.enabled !== false &&
-        (SRC.scope === 'all' || s.id === SRC.scope));
-      if (!pool.length) { UI.toast(t('src.selectFirst'), 'err'); return; }
-      const box = $('#srcResults');
-      box.innerHTML = `<div style="display:flex;align-items:center;gap:9px;padding:10px 0;color:var(--text-3);font-size:12px">
-        <span class="spinner"></span>${esc(t('src.searching'))}</div>`;
-      const res = await searchPool(pool, kw);
-      SRC.results = res.items;
-      SRC.failed = res.failed;
-      renderResults(kw);
-    };
-    $('#srcSearchBtn').addEventListener('click', doSearch);
-    $('#srcSearchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
-    $('#srcResults').addEventListener('click', (e) => {
-      const dl = e.target.closest('[data-dl]');
-      if (dl) {
-        const i = Number(dl.dataset.dl);
-        download(SRC.results[i], dl);
-        return;
-      }
-      const card = e.target.closest('.result-item');
-      if (card && card.dataset.i) showDetail(SRC.results[Number(card.dataset.i)]);
-    });
+    /*
+     * v1.11.0（#3）：本页的「搜索书籍」框已移除。
+     * 搜索统一走左侧「搜索」模块（aggregate 全部书源），
+     * 书源页只做管理。随之去掉 doSearch / #srcSearchBtn /
+     * #srcSearchInput / #srcResults 的全部绑定与 renderResults 调用，
+     * 避免留下一堆指向不存在节点的空引用。
+     */
 
     /* v1.6.0：搜索模块里的在线书源结果 —— 点击进详情，下载按钮直接入架 */
     const onlineBody = $('#onlineBody');
@@ -1216,27 +1202,10 @@
     syncOnlineSwitch();
   };
 
-  function renderResults(kw) {
-    const box = $('#srcResults');
-    if (!SRC.results.length) {
-      box.innerHTML = `<div style="padding:16px 0;color:var(--text-3);font-size:12px">${esc(t('src.noResult'))}</div>`
-        + failedNote(SRC.failed);
-      return;
-    }
-    box.innerHTML = SRC.results.slice(0, 60).map((r, i) => `
-      <div class="result-item" data-i="${i}">
-        <div class="ri-cover">${r.cover ? `<img src="${esc(r.cover)}" loading="lazy" onerror="this.remove()">` : U.genCoverHTML(r)}</div>
-        <div class="ri-main">
-          <div class="ri-t">${U.highlight(r.name, kw)}</div>
-          <div class="ri-m">${r.author ? `<span>${esc(r.author)}</span>` : ''}
-            ${r.kind ? `<span>${esc(r.kind)}</span>` : ''}
-            ${r.status ? `<span>${esc(r.status)}</span>` : ''}
-            ${r.lastChapter ? `<span>${esc(r.lastChapter.slice(0, 22))}</span>` : ''}</div>
-          <div class="ri-n">${esc(r.sourceName)}${srcBadges(r)}</div>
-        </div>
-        <button class="btn sm" data-dl="${i}">${esc(t('src.download'))}</button>
-      </div>`).join('') + failedNote(SRC.failed);
-  }
+  /*
+   * v1.11.0（#3）：renderResults 随「搜索书籍」框一起删除。
+   * 书源页不再有自己的结果列表，所有搜书结果都渲染在搜索模块的 #onlineBody。
+   */
 
   /* ---------------- v1.4.0：下载目录 ---------------- */
   function dlCfg() {
@@ -1277,8 +1246,14 @@
     const chapters = toc.ok ? toc.data : [];
     SRC.detail = { book, src, info, chapters };
 
-    /* 详情渲染到来源容器：书源视图落 #srcResults，搜索模块落 #onlineBody */
-    const box = opts.host || $('#srcResults');
+    /*
+     * 详情渲染到来源容器：搜索模块落 #onlineBody。
+     * v1.11.0（#3）：书源页的 #srcResults 已随搜书框删除，
+     * 这里不再拿它当默认容器——没有宿主节点时直接放弃渲染，
+     * 免得往 null 上写 innerHTML。
+     */
+    const box = opts.host || $('#onlineBody');
+    if (!box) return;
     const info2 = Object.assign({}, book, info);
     box.innerHTML = `
       <div style="display:flex;align-items:center;gap:9px;margin-bottom:12px">
@@ -1327,10 +1302,9 @@
         <button class="btn ghost sm" id="dExport">${esc(t('dl.exportTxt'))}</button>
       </div>`;
 
-    /* 返回：按来源回到对应的结果列表，避免两处详情互相串台 */
+    /* 返回：回到搜索结果列表（v1.11.0 起详情只从搜索模块进入） */
     $('#dBack', box).addEventListener('click', () => {
-      if (opts.from === 'online') renderOnline();
-      else renderResults($('#srcSearchInput').value.trim());
+      renderOnline();
     });
 
     // v1.7.0：换源

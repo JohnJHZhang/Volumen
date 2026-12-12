@@ -162,7 +162,7 @@ app.whenReady().then(async () => {
       log('#9 合法值原样保留', r.ok === 128, `ok=${r.ok}`);
     }
 
-    /* ================= #10 品牌区视觉 ================= */
+    /* ================= #10/#2 品牌区视觉（v1.11.0 起去掉徽标） ================= */
     {
       const r = await js(`(() => {
         const brand = document.querySelector('.brand');
@@ -171,11 +171,12 @@ app.whenReady().then(async () => {
         const latin = document.querySelector('.brand .name .latin');
         const sub = document.querySelector('.brand .sub');
         const g = (n, p) => n ? getComputedStyle(n)[p] : '';
+        const pad = brand ? g(brand, 'paddingTop') + '/' + g(brand, 'paddingBottom') : '';
         return {
           hasMark: !!mark,
-          markBg: mark ? g(mark, 'backgroundImage').slice(0, 30) : '',
-          markW: mark ? Math.round(mark.getBoundingClientRect().width) : 0,
-          hasSvg: !!(mark && mark.querySelector('svg')),
+          padTop: brand ? parseFloat(g(brand, 'paddingTop')) : 0,
+          padBottom: brand ? parseFloat(g(brand, 'paddingBottom')) : 0,
+          pad,
           nameSize: name ? parseFloat(g(name, 'fontSize')) : 0,
           nameWeight: name ? Number(g(name, 'fontWeight')) : 0,
           latinColor: latin ? g(latin, 'color') : '',
@@ -184,10 +185,11 @@ app.whenReady().then(async () => {
           text: name ? name.textContent.replace(/\\s+/g, '') : '',
         };
       })()`);
-      log('#10 品牌区有徽标', r.hasMark === true);
-      log('#10 徽标内有图标', r.hasSvg === true);
-      log('#10 徽标带渐变底', /gradient/.test(r.markBg), r.markBg);
-      log('#10 徽标尺寸适中', r.markW >= 24 && r.markW <= 32, `${r.markW}px`);
+      log('#2 品牌区不再有徽标图标', r.hasMark === false);
+      log('#2 顶部留白足够避开 macOS 交通灯', r.padTop >= 22, `top=${r.padTop}px`);
+      log('#2 底部留白与导航拉开', r.padBottom >= 14, `bottom=${r.padBottom}px`);
+      log('#2 上下留白不对称（上多下少）', r.padTop > r.padBottom,
+        `${r.padTop}/${r.padBottom}`);
       log('#10 名称字号 >=15 且加粗', r.nameSize >= 15 && r.nameWeight >= 600,
         `${r.nameSize}px / ${r.nameWeight}`);
       log('#10 「Volumen」与中文分层', /竹卷·Volumen/.test(r.text), r.text);
@@ -204,22 +206,28 @@ app.whenReady().then(async () => {
         for (const t of ['light', 'dark']) {
           root.setAttribute('data-theme', t);
           await w(200);
-          const mark = document.querySelector('.brand-mark');
           const name = document.querySelector('.brand .name');
+          const latin = document.querySelector('.brand .name .latin');
+          const sub = document.querySelector('.brand .sub');
           out[t] = {
-            markColor: getComputedStyle(mark).color,
             nameColor: getComputedStyle(name).color,
+            latinColor: getComputedStyle(latin).color,
+            subColor: getComputedStyle(sub).color,
           };
         }
         root.setAttribute('data-theme', 'light');
         return out;
       })()`);
-      log('#10 亮/暗色下徽标都有前景色',
-        r.light.markColor !== 'rgba(0, 0, 0, 0)' && r.dark.markColor !== 'rgba(0, 0, 0, 0)',
-        JSON.stringify(r));
+      /* v1.11.0（#2）：徽标已移除，改成校验文字三层的配色是否随主题变化 */
       log('#10 亮暗两套主题文字色不同（未写死）',
         r.light.nameColor !== r.dark.nameColor,
         `${r.light.nameColor} vs ${r.dark.nameColor}`);
+      log('#10 亮暗两套主题副标题色也不同',
+        r.light.subColor !== r.dark.subColor,
+        `${r.light.subColor} vs ${r.dark.subColor}`);
+      log('#10 「Volumen」在两种主题下都有前景色',
+        r.light.latinColor !== 'rgba(0, 0, 0, 0)' && r.dark.latinColor !== 'rgba(0, 0, 0, 0)',
+        `${r.light.latinColor} / ${r.dark.latinColor}`);
     }
 
     /* ================= 无运行时错误 ================= */

@@ -153,80 +153,16 @@
     ZL.user = '';
     $('#zlibPass').value = '';
     $('#zlibLogout').classList.add('hide');
-    $('#zlibResults').innerHTML = '';
     setState('', '');
   }
 
-  /* ================= 检索与下载（zlib tui） ================= */
-  async function search() {
-    const kw = $('#zlibKw').value.trim();
-    if (!kw) return;
-    if (!ZL.picked) { UI.toast(t('zlib.detectFirst'), 'err'); return; }
-    if (!ZL.cookie) { UI.toast(t('zlib.loginFirst'), 'err'); return; }
-
-    const box = $('#zlibResults');
-    box.innerHTML = `<div style="display:flex;align-items:center;gap:9px;padding:10px 0;color:var(--text-3);font-size:12px">
-      <span class="spinner"></span>${esc(t('zlib.searching'))}</div>`;
-
-    const r = await window.folio.zlibSearch(ZL.picked, kw, {
-      cookie: ZL.cookie, limit: 20, page: 1,
-    });
-    if (!r.ok) {
-      box.innerHTML = `<div style="padding:14px 0;color:var(--text-3);font-size:12px">${esc(r.error || '')}</div>`;
-      return;
-    }
-    ZL.books = r.data || [];
-    if (!ZL.books.length) {
-      box.innerHTML = `<div style="padding:14px 0;color:var(--text-3);font-size:12px">${esc(t('zlib.noResult'))}</div>`;
-      return;
-    }
-    box.innerHTML = ZL.books.map((b, i) => `
-      <div class="result-item" data-zi="${i}">
-        <div class="ri-cover">${b.cover
-          ? `<img src="${esc(b.cover)}" loading="lazy" onerror="this.remove()">`
-          : U.genCoverHTML({ title: b.title, format: b.format })}</div>
-        <div class="ri-main">
-          <div class="ri-t">${U.highlight(b.title, kw)}</div>
-          <div class="ri-m">
-            ${b.author ? `<span>${esc(b.author)}</span>` : ''}
-            ${b.year ? `<span>${esc(String(b.year))}</span>` : ''}
-            ${b.format ? `<span>${esc(b.format)}</span>` : ''}
-            ${b.size ? `<span>${esc(b.size)}</span>` : ''}
-          </div>
-          <div class="ri-n">${esc(b.publisher || 'Z-Library')}</div>
-        </div>
-        <button class="btn sm" data-zdl="${i}">${esc(t('zlib.download'))}</button>
-      </div>`).join('');
-
-    $$('#zlibResults [data-zdl]').forEach((n) => n.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      await downloadBook(Number(n.dataset.zdl), n);
-    }));
-  }
-
-  async function downloadBook(i, btn) {
-    const book = ZL.books[i];
-    if (!book) return;
-    const old = btn.textContent;
-    btn.disabled = true;
-    btn.innerHTML = `<span class="spinner"></span>`;
-    UI.job(t('zlib.downloading'), 35);
-    const r = await window.folio.zlibDownload({
-      domain: ZL.picked,
-      book,
-      cookie: ZL.cookie,
-      dir: (S.state.settings.download && S.state.settings.download.dir) || '',
-    });
-    UI.jobEnd();
-    btn.disabled = false;
-    btn.textContent = old;
-    if (r.ok) {
-      UI.toast(t('zlib.downloadOk', { name: r.data.filename }));
-      // 下载后的文件可再手动导入书库；这里只保证落盘成功
-    } else {
-      UI.toast(t('msg.err', { msg: r.error }), 'err');
-    }
-  }
+  /*
+   * v1.11.0（#3）：「搜索并下载」区块已从 Z-Library 面板移除。
+   * 原先这里有 search() / downloadBook() 两个函数，连同 #zlibKw、
+   * #zlibSearchBtn、#zlibResults 三个节点一起工作；节点删掉后它们
+   * 只剩下空引用，一并删除。检索改由左侧「搜索」模块统一发起
+   * （那里能跨全部书源聚合，包含 Z-Library）。
+   */
 
   /* ================= 初始化 ================= */
   ZL.init = function () {
@@ -239,8 +175,6 @@
     $('#zlibDoctor').addEventListener('click', doctor);
     $('#zlibLogin').addEventListener('click', login);
     $('#zlibLogout').addEventListener('click', logout);
-    $('#zlibSearchBtn').addEventListener('click', search);
-    $('#zlibKw').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
 
     // 有缓存域名时先渲染出来，避免每次打开都重新探测
     if (Array.isArray(cfg.domainCache) && cfg.domainCache.length) {

@@ -1540,12 +1540,15 @@ async function run(win) {
       panel: !!panel, cmd: cmd ? cmd.textContent : '',
       hasEmail: !!document.getElementById('zlibEmail'),
       hasPass: !!document.getElementById('zlibPass'),
+      /* v1.11.0（#3）：本面板的「搜索并下载」框已移除，改为断言它确实不在 */
       hasSearch: !!document.getElementById('zlibSearchBtn'),
+      hasKw: !!document.getElementById('zlibKw'),
       hasDoctorBtn: !!btn,
     };
   })()`);
-  log('zlib panel: domain detect + login form + search present',
-    zlPanel.panel && zlPanel.hasEmail && zlPanel.hasPass && zlPanel.hasSearch && zlPanel.hasDoctorBtn,
+  log('zlib panel: domain detect + login form (v1.11.0 起不再含搜索框)',
+    zlPanel.panel && zlPanel.hasEmail && zlPanel.hasPass && zlPanel.hasDoctorBtn
+      && zlPanel.hasSearch === false && zlPanel.hasKw === false,
     `cmd="${String(zlPanel.cmd).replace(/\n/g, ' | ').slice(0, 80)}"`);
 
   // 52. Z-Library：命令示例与选定域名一致（等价 zlib login --domain <d>）
@@ -2133,16 +2136,7 @@ async function run(win) {
     document.getElementById('zlibDomainChip').textContent = 'z-lib.gd';
     document.getElementById('zlibCmd').textContent = 'zlib doctor\\nzlib login --domain https://z-lib.gd\\nzlib tui';
     document.getElementById('zlibEmail').value = 'reader@example.com';
-    document.getElementById('zlibKw').value = '三体';
-    document.getElementById('zlibResults').innerHTML = [
-      { t: '三体', a: '刘慈欣', y: 2008, f: 'EPUB', s: '1.2 MB' },
-      { t: '黑暗森林', a: '刘慈欣', y: 2008, f: 'EPUB', s: '1.5 MB' },
-    ].map((b, i) => '<div class="result-item" data-zi="' + i + '">' +
-      '<div class="ri-cover">' + window.U.genCoverHTML({ title: b.t, format: b.f }) + '</div>' +
-      '<div class="ri-main"><div class="ri-t">' + b.t + '</div>' +
-      '<div class="ri-m"><span>' + b.a + '</span><span>' + b.y + '</span><span>' + b.f + '</span><span>' + b.s + '</span></div>' +
-      '<div class="ri-n">Z-Library</div></div>' +
-      '<button class="btn sm">' + window.I18N.t('zlib.download') + '</button></div>').join('');
+    /* v1.11.0（#3）：#zlibKw / #zlibResults 已随「搜索并下载」框移除，截图不再伪造这两个节点 */
     document.getElementById('srcPanelZlib').scrollIntoView({ block: 'start' });
     await w(280);
   })()`);

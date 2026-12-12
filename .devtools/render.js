@@ -260,8 +260,15 @@ async function run(win) {
     }
 
     // 书源：筛选 + 登录面板
+    /*
+     * v1.11.0：App.goto('sources') 会恢复上次停留的二级模块（TOOLS.sub），
+     * 前面刚截过 Z-Library / 导入页时不会落到「已导入书源」，r33 就截成了
+     * 一模一样的一级页。这里显式切到 list 页。
+     */
     await shot('r33-sources-filter', `(() => {
       window.App.goto('sources');
+      if (window.SRC && SRC.showPane) SRC.showPane('list');
+      if (window.TOOLS) TOOLS.sub = null;
       const f = document.getElementById('srcFilterInput');
       if (f) { f.value = '示例'; f.dispatchEvent(new Event('input', { bubbles: true })); }
     })()`, 650);
