@@ -883,11 +883,26 @@
 
   function onlineBox() { return $('#onlineSearch'); }
 
-  /** 清空并隐藏在线结果区（关键词为空 / 离开搜索模块时调用） */
+  /**
+   * 清空并隐藏在线结果区（关键词为空 / 离开搜索模块时调用）。
+   *
+   * v1.12.0（#1）：这里原来只清状态，没管两件「还在路上」的事，
+   * 于是清空搜索框后结果会自己冒回来：
+   *   1. onlineKick 是 420ms 防抖的，已经排队的那一次不会被取消，
+   *      420ms 后照样拿旧关键词发起检索；
+   *   2. 正在跑的那一轮 searchOnline 结束时会判断 round === ONLINE.round
+   *      才落定结果——轮次号没变，它能顺利把结果写回来。
+   * 现在一并处理：先 cancel 排队中的调用，再把轮次号推进一格作废在跑的，
+   * 最后才清状态，避免旧结果覆盖清空后的界面。
+   */
   SRC.clearOnline = function () {
+    if (onlineKick.cancel) onlineKick.cancel();
+    ONLINE.round = (ONLINE.round || 0) + 1;
     ONLINE.kw = '';
     ONLINE.items = [];
     ONLINE.busy = false;
+    ONLINE.aborted = false;
+    ONLINE.scanned = 0;
     ONLINE.shown = 40;
     ONLINE.failed = [];
     const box = onlineBox();

@@ -1008,7 +1008,9 @@
     LIB.render();
     LIB.renderSearchMeta();
     LIB.renderSearchHistory();
+    /* v1.12.0（#1）：clearOnline 现在会取消排队中的检索并作废在跑的轮次 */
     if (SRC.clearOnline) SRC.clearOnline();
+    if (window.App && App.syncSearchGoBtn) App.syncSearchGoBtn();
     if (inp) inp.focus();
   };
 

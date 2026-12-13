@@ -100,7 +100,7 @@
         <div class="author-box">
           <div class="au-line">
             <span class="au-copy">©</span><span class="au-id">JohnJHZhang</span>
-            <span class="au-ver" id="appVersion">v1.11.0</span>
+            <span class="au-ver" id="appVersion">v1.12.0</span>
           </div>
           <a class="au-link" id="auGithub" href="https://github.com/JohnJHZhang/Volumen" title="github.com/JohnJHZhang/Volumen">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
@@ -206,6 +206,11 @@
               <input id="searchInput" type="text" placeholder="搜索书名、作者或书源" autocomplete="off" spellcheck="false">
               <button class="icon-btn" id="searchClear" title="清空">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+              <!-- v1.12.0（#2）：搜索框补一个显式提交按钮，输入完不用猜「按回车才算」 -->
+              <button class="search-go" id="searchGo">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+                <span data-i18n="search.go">搜索</span>
               </button>
             </div>
             <!-- 年份 / 语言 / 格式 筛选 + 排序 -->
@@ -813,25 +818,52 @@
                     <span class="rng-val" id="marginVal">34</span>
                   </div>
                 </div>
-                <!-- v1.8.0：长时间阅读健康提醒 -->
+                <!--
+                  v1.8.0：长时间阅读健康提醒
+                  v1.12.0（#3）：按 20-20-20 护眼与 60-60 护耳拆成两条独立提醒
+                -->
                 <div class="set-row">
                   <div class="lab">
                     <div class="t" data-i18n="set.breakRemind">长时间阅读提醒</div>
-                    <div class="d" data-i18n="set.breakRemindDesc">连续阅读或收听达到设定时长后弹窗提示休息，保护用眼与用耳。</div>
+                    <div class="d" data-i18n="set.breakRemindDesc">阅读遵循 20-20-20 护眼法则，听书遵循 60-60 护耳原则，到点提醒你停下来歇一会。</div>
                   </div>
                   <div class="ctl"><div class="switch" id="brkSw"></div></div>
                 </div>
-                <div class="set-row">
-                  <div class="lab"><div class="t" data-i18n="set.breakInterval">提醒间隔</div></div>
-                  <div class="ctl">
-                    <select class="select" id="brkInterval">
-                      <option value="20">20</option>
-                      <option value="30">30</option>
-                      <option value="45">45</option>
-                      <option value="60">60</option>
-                      <option value="90">90</option>
-                    </select>
-                    <span class="rng-val" data-i18n="set.breakMin">分钟</span>
+                <div id="brkDetail">
+                  <div class="set-row">
+                    <div class="lab">
+                      <div class="t">
+                        <span data-i18n="set.breakEye">阅读护眼 20-20-20</span>
+                        <span class="brk-badge">20-20-20</span>
+                      </div>
+                      <div class="d" data-i18n="set.breakEyeDesc">每 20 分钟，抬头看 20 英尺（约 6 米）外的东西 20 秒。</div>
+                    </div>
+                    <div class="ctl">
+                      <select class="select" id="brkEyeInterval">
+                        <option value="20">20</option>
+                        <option value="30">30</option>
+                        <option value="45">45</option>
+                      </select>
+                      <span class="rng-val" data-i18n="set.breakMin">分钟</span>
+                    </div>
+                  </div>
+                  <div class="set-row">
+                    <div class="lab">
+                      <div class="t">
+                        <span data-i18n="set.breakEar">听书护耳 60-60</span>
+                        <span class="brk-badge">60-60</span>
+                      </div>
+                      <div class="d" data-i18n="set.breakEarDesc">连续收听不超过 60 分钟，音量建议不超过最大音量的 60%。</div>
+                    </div>
+                    <div class="ctl">
+                      <select class="select" id="brkEarInterval">
+                        <option value="30">30</option>
+                        <option value="45">45</option>
+                        <option value="60">60</option>
+                        <option value="90">90</option>
+                      </select>
+                      <span class="rng-val" data-i18n="set.breakMin">分钟</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1084,7 +1116,7 @@
                 <div class="about-card">
                   <div class="about-logo"><img src="../assets/logo-256.png" alt="竹卷 · Volumen"></div>
                   <div class="about-name">竹卷 · Volumen</div>
-                  <div class="about-ver" id="aboutVer">v1.11.0</div>
+                  <div class="about-ver" id="aboutVer">v1.12.0</div>
                   <div class="about-desc" data-i18n="set.privacy">所有书籍与设置均保存在本机，不上传任何数据。</div>
                   <div class="about-meta" id="aboutMeta"></div>
                 </div>

@@ -77,12 +77,22 @@
     </div>`;
   }
 
+  /**
+   * v1.12.0（#1）：给返回的包裹函数挂一个 cancel()。
+   *
+   * 原来的实现只有 clearTimeout 在「下一次调用」时才生效 —— 如果调用方
+   * 主动清空了输入（清空按钮 / Esc / 离开页面），那个已经排上队的
+   * setTimeout 仍会照常触发，把「清空后的空关键词」当成一次检索发出去，
+   * 于是清了搜索框结果又自己回来了。有 cancel() 才能让调用方真正撤销。
+   */
   function debounce(fn, ms) {
     let timer = null;
-    return function (...args) {
+    function wrapped(...args) {
       clearTimeout(timer);
-      timer = setTimeout(() => fn.apply(this, args), ms);
-    };
+      timer = setTimeout(() => { timer = null; fn.apply(this, args); }, ms);
+    }
+    wrapped.cancel = () => { clearTimeout(timer); timer = null; };
+    return wrapped;
   }
 
   function typeKey(item) {

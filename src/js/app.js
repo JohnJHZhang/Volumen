@@ -224,7 +224,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.11.0');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.12.0');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -480,10 +480,47 @@
       LIB.render();
       LIB.renderSearchMeta();
     }, 130);
+
+    /*
+     * v1.12.0（#2）：搜索框的显式提交。
+     * 输入即搜的体验保留（打字时结果已经在刷新），这个按钮负责
+     * 「我现在就要搜」这件事：跳过 420ms 防抖立即发起在线检索，
+     * 同时把关键词写进历史。空输入时按钮是禁用态，不会点了没反应。
+     */
+    const runSearch = (opts) => {
+      const raw = ($('#searchInput') || {}).value || '';
+      const kw = raw.trim();
+      if (!kw) return;
+      S.state.query = raw;
+      if (S.state.view !== 'search') App.goto('search');
+      LIB.render();
+      LIB.renderSearchMeta();
+      if (kw) { S.pushSearchHistory(kw); LIB.renderSearchHistory(); }
+      /* force：绕过「关键词没变就不重搜」的短路，用户点了就一定有响应 */
+      if (SRC.searchOnline && S.state.settings.onlineSearch !== false) {
+        if (opts && opts.force) SRC.clearOnlineCache && SRC.clearOnlineCache();
+        SRC.searchOnline(kw, { force: true });
+      } else if (SRC.onQueryChange) {
+        SRC.onQueryChange(raw);
+      }
+    };
+    App.runSearch = runSearch;
+
+    /** 有内容才让搜索按钮可点，空输入时淡出 */
+    const syncGoBtn = () => {
+      const btn = $('#searchGo');
+      if (!btn) return;
+      const has = !!((($('#searchInput') || {}).value) || '').trim();
+      btn.disabled = !has;
+      btn.classList.toggle('off', !has);
+    };
+    App.syncSearchGoBtn = syncGoBtn;
+
     const $si = $('#searchInput');
     if ($si) {
       $si.addEventListener('input', (e) => {
         S.state.query = e.target.value;
+        syncGoBtn();
         // 在书架上打字也自动进入搜索模块，否则结果无处可落
         if (S.state.view !== 'search' && S.state.query) App.goto('search');
         else sq();
@@ -493,6 +530,7 @@
       $si.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
           e.target.value = ''; S.state.query = '';
+          syncGoBtn();
           LIB.render(); LIB.renderSearchMeta();
           if (SRC.clearOnline) SRC.clearOnline();
         }
@@ -503,6 +541,10 @@
         }
       });
     }
+    const $go = $('#searchGo');
+    if ($go) $go.addEventListener('click', () => runSearch());
+    syncGoBtn();
+
     const $sc = $('#searchClear');
     if ($sc) $sc.addEventListener('click', () => LIB.clearSearch());
 
@@ -720,7 +762,7 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.11.0');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.12.0');
     /*
      * 左下角外链统一走系统浏览器。
      * 不用 <a target="_blank">：Electron 里会新开一个应用内窗口，

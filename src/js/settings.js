@@ -712,20 +712,57 @@
       $('#eyeCareSw').classList.toggle('on', st().eyeCare);
       applyEyeCare(); S.saveSettings();
     });
-    // v1.8.0：长时间阅读提醒
+    /*
+     * v1.8.0：长时间阅读提醒
+     * v1.12.0（#3）：默认值与旧字段一并受理。
+     * 老版本的 settings.readerBreak 是 { enabled, interval }，
+     * interval 是单一阈值（默认 45）。升级后要把它迁到两条新线里：
+     * 阅读沿用旧值，听书按 60 分钟封顶 —— 旧值最大 90，对耳朵太长了。
+     */
+    const brkCfg = () => {
+      const s = S.state.settings;
+      let c = s.readerBreak;
+      if (!c || typeof c !== 'object') c = s.readerBreak = {};
+      if (typeof c.enabled !== 'boolean') c.enabled = false;
+      /* 旧字段迁移：只做一次，迁完把 interval 抹掉 */
+      if (c.interval != null && c.eyeInterval == null) {
+        const old = Number(c.interval);
+        c.eyeInterval = Math.max(1, Number.isFinite(old) && old > 0 ? old : 20);
+        c.earInterval = Math.min(60, Math.max(1, c.eyeInterval));
+        delete c.interval;
+      }
+      if (c.eyeInterval == null) c.eyeInterval = 20;
+      /*
+       * 护耳这条上限 60 分钟 —— 60-60 原则里「连续不超过 60 分钟」是硬要求。
+       * 不管值来自旧字段迁移还是设置里改过，出口统一压一次上限，
+       * 避免界面先同步成 90、实际却按 60 生效这种前后不一致。
+       */
+      if (c.earInterval == null) c.earInterval = 60;
+      else c.earInterval = Math.min(60, Math.max(1, Number(c.earInterval) || 60));
+      return c;
+    };
+    brkCfg();
     $('#brkSw').addEventListener('click', () => {
-      const c = st().readerBreak || (st().readerBreak = { enabled: false, interval: 45 });
+      const c = brkCfg();
       c.enabled = !c.enabled;
       $('#brkSw').classList.toggle('on', c.enabled);
       S.saveSettings();
-      if (window.REST) REST.reset();
+      if (window.REST) { REST.reset(); REST.sync(); }
     });
-    $('#brkInterval').addEventListener('change', (e) => {
-      const c = st().readerBreak || (st().readerBreak = { enabled: true, interval: 45 });
-      c.interval = Number(e.target.value) || 45;
-      S.saveSettings();
-      if (window.REST) REST.reset();
-    });
+    const eyeSel = $('#brkEyeInterval');
+    if (eyeSel) {
+      eyeSel.addEventListener('change', (e) => {
+        if (window.REST) REST.setInterval('eye', e.target.value);
+        else { brkCfg().eyeInterval = Number(e.target.value); S.saveSettings(); }
+      });
+    }
+    const earSel = $('#brkEarInterval');
+    if (earSel) {
+      earSel.addEventListener('change', (e) => {
+        if (window.REST) REST.setInterval('ear', e.target.value);
+        else { brkCfg().earInterval = Number(e.target.value); S.saveSettings(); }
+      });
+    }
 
     $('#eyeCareWarm').addEventListener('input', (e) => {
       st().eyeCareWarmth = Number(e.target.value);

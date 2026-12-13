@@ -443,6 +443,35 @@ body.has-wp .titlebar {
 .search-hero .search svg { width: 15px; height: 15px; }
 .search-hero .search input { font-size: 14px; }
 
+/*
+ * v1.12.0（#2）：搜索框右侧的提交按钮。
+ * 搜索模块此前只有「输入即搜 + 回车」，没有可见的确认控件 ——
+ * 用户不确定输入完要不要回车。这里给一个实心主按钮：
+ * 有内容时是品牌色，空输入时淡出且不可点，避免点了没反应。
+ */
+.search-go {
+  flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 11px;
+  border: none; border-radius: 8px;
+  background: var(--accent); color: #fff;
+  font-size: 12.5px; font-weight: 600; font-family: inherit;
+  cursor: default; white-space: nowrap;
+  transition: opacity .14s, transform .1s, background .14s;
+}
+.search-go svg { width: 12px; height: 12px; color: #fff; }
+.search-go:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+.search-go:active { transform: scale(.97); }
+.search-go:disabled,
+.search-go.off { opacity: .38; background: var(--text-3); }
+.search-go:disabled:hover,
+.search-go.off:hover { background: var(--text-3); }
+/* 窄窗口下只留图标，避免把输入框压得太短 */
+@media (max-width: 860px) {
+  .search-go span { display: none; }
+  .search-go { padding: 0 9px; }
+}
+
 /* 搜索筛选栏：年份 / 语言 / 格式 / 排序 */
 .search-filters {
   display: flex; align-items: center; gap: 10px;
@@ -1307,6 +1336,34 @@ input[type="range"]::-webkit-slider-thumb {
   margin-top: -5.5px;
 }
 .rng-val { font-size: 11px; color: var(--text-3); width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/*
+ * v1.12.0（#3）：长时间阅读提醒的两条明细。
+ * 用一条 2px 左边线把「20-20-20 / 60-60」两行框在上面的总开关之下，
+ * 视觉上归为同一组又不必整体缩进（缩太多会让下拉框离标签太远）；
+ * 关掉总开关时整块置灰。
+ */
+.brk-badge {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  vertical-align: 1px;
+  font-variant-numeric: tabular-nums;
+}
+#brkDetail {
+  padding-left: 2px;
+  border-left: 2px solid var(--line);
+  margin-left: 3px;
+  transition: opacity .16s;
+}
+#brkDetail.off { opacity: .45; }
+#brkDetail .set-row .t { font-size: 12.5px; }
 
 /* 色板 */
 .swatches { display: flex; gap: 7px; }
