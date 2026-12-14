@@ -1078,6 +1078,13 @@ ${navItems}
   handle('source:search', async (source, keyword, page, opts) => engine.searchSource(source, keyword, page || 1, opts || {}));
   handle('source:detail', async (source, bookUrl) => engine.fetchDetail(source, bookUrl));
   handle('source:toc', async (source, bookUrl) => engine.fetchToc(source, bookUrl));
+  /*
+   * v1.16.0（#3）：详情 + 目录一次拿全。
+   * 目录页与详情页分离的站点必须靠 detail.tocUrl 才知道去哪取章节；
+   * 前端并行发两个请求（都拿详情页地址）会把「站点正常」误报成
+   * 「目录规则没抽到任何章节」。
+   */
+  handle('source:detailToc', async (source, bookUrl) => engine.fetchDetailAndToc(source, bookUrl));
   handle('source:chapter', async (source, chapterUrl) => engine.fetchChapter(source, chapterUrl));
   handle('source:probe', async (source) => engine.probeSource(source));
   handle('source:login', async (source, cred) => engine.verifyLogin(source, cred || {}));

@@ -30,3 +30,6 @@ npm-debug.log*
 .env
 .env.local
 .env.*.local
+
+# 验证脚本的临时 userData
+.devtools/verify/.ud-*/

@@ -1344,20 +1344,25 @@
     opts = opts || {};
     const src = findSource(book) || {};   /* v1.15.0（#1）：防重名错配 */
     UI.toast(t('src.searching'));
-    const [d, toc] = await Promise.all([
-      window.folio.sourceDetail(src, book.link),
-      window.folio.sourceToc(src, book.link),
-    ]);
-    const info = d.ok ? d.data : {};
-    const chapters = toc.ok ? toc.data : [];
     /*
-     * v1.15.0（#1）：把失败原因留下来，别让用户对着一个空目录猜。
-     * toc.ok 为 false 时是请求/规则异常，为 true 但空则是规则抽不到节点 ——
-     * 两者提示完全不同，混在一起说「没有找到结果」等于什么都没说。
+     * v1.16.0（#3）：改成一次「详情 + 目录」的合并请求。
+     *
+     * 原来这里是并行两个 IPC，且**两个都传 book.link（详情页地址）**：
+     *   sourceDetail(src, book.link)
+     *   sourceToc(src, book.link)      ← 目录页分离的站点在这里空手而归
+     * 目录页地址只能从详情页按 ruleBookInfo.tocUrl 解析出来，所以必须先取详情。
+     * 老实现把「请求错了页面」一律报成「目录规则没抽到任何章节」，
+     * 用户照着提示去改选择器只会越改越糟。
      */
-    const tocErr = toc.ok ? '' : (toc.error || '');
-    const detailErr = d.ok ? '' : (d.error || '');
-    SRC.detail = { book, src, info, chapters, tocErr, detailErr };
+    const res = await window.folio.sourceDetailToc(src, book.link);
+    const payload = (res && res.ok && res.data) || null;
+    const info = (payload && payload.detail) || {};
+    const chapters = (payload && payload.chapters) || [];
+    const tocErr = (payload && payload.tocErr) || '';
+    const detailErr = (res && !res.ok && res.error) || '';
+    /* 目录页地址与详情页不同时留痕，便于判断「是不是抓错页面了」 */
+    const tocBase = (payload && payload.tocBase) || '';
+    SRC.detail = { book, src, info, chapters, tocErr, detailErr, tocBase };
     /* 书源没找到（被删了 / 重名且规则不全）也要说清楚 */
     const noSrc = !src || !src.name;
 
@@ -1620,8 +1625,18 @@
    */
   function tocProblem(noSrc, tocErr, detailErr) {
     if (noSrc) return t('src.tocNoSource');
-    if (tocErr) return t('src.tocErr', { msg: String(tocErr).slice(0, 120) });
     if (detailErr) return t('src.tocDetailErr', { msg: String(detailErr).slice(0, 120) });
+    if (tocErr) return t('src.tocErr', { msg: String(tocErr).slice(0, 120) });
+    /*
+     * v1.16.0（#3）：把「抓错页面」从「规则失效」里分出来。
+     * 走到这里说明目录页请求成功、规则也跑完、但一条节点都没抽到，
+     * 而详情页与目录页地址相同 —— 这才是需要用户去改选择器的情形。
+     * 若两者不同，说明站点结构变了（原来能抽到的选择器现在落空），
+     * 提示里要带上目录页地址，用户才有的放矢。
+     */
+    const tb = SRC.detail && SRC.detail.tocBase;
+    const bl = SRC.detail && SRC.detail.book && SRC.detail.book.link;
+    if (tb && bl && tb !== bl) return t('src.tocEmptyOnTocPage', { url: String(tb).slice(0, 100) });
     return t('src.tocEmpty');
   }
   SRC._tocProblem = tocProblem;
@@ -1635,7 +1650,17 @@
 
     let chapters = chaptersPre;
     if (!chapters) {
-      const toc = await window.folio.sourceToc(src, book.link);
+      /*
+       * v1.16.0（#3）：下载走合并入口，让它自己按 tocUrl 找到真正的目录页。
+       * 传 book.link 直接打 sourceToc 是上一个版本的老写法，
+       * 目录页分离的站点会在这里静默拿到 0 章。
+       */
+      const r = await window.folio.sourceDetailToc(src, book.link);
+      const toc = {
+        ok: !!(r && r.ok),
+        data: (r && r.ok && r.data && r.data.chapters) || [],
+        error: (r && r.ok && r.data && r.data.tocErr) || (r && r.error) || '',
+      };
       if (!toc.ok || !toc.data.length) {
         btn.disabled = false; btn.textContent = old;
         /*

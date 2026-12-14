@@ -63,6 +63,8 @@ contextBridge.exposeInMainWorld('folio', {
   searchSource: (s, k, page) => invoke('source:search', s, k, page),
   sourceDetail: (s, u) => invoke('source:detail', s, u),
   sourceToc: (s, u) => invoke('source:toc', s ? s : null, u),
+  // v1.16.0（#3）：详情 + 目录一次拿（内部按 ruleBookInfo.tocUrl 取目录页）
+  sourceDetailToc: (s, u) => invoke('source:detailToc', s || null, u),
   sourceChapter: (s, u) => invoke('source:chapter', s, u),
   probeSource: (s) => invoke('source:probe', s),
   loginSource: (s, cred) => invoke('source:login', s, cred),

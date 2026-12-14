@@ -1,7 +1,7 @@
 {
   "name": "volumen",
   "productName": "竹卷",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "description": "竹卷 · Volumen — 跨平台阅读客户端 (macOS / Windows)",
   "author": "©JohnJHZhang",
   "license": "MIT",
@@ -14,5 +14,18 @@
   "bugs": {
     "url": "https://github.com/JohnJHZhang/Volumen/issues"
   },
-  "main": "main.js"
+  "main": "main.js",
+  "build": {
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**/*",
+      "src/**/*",
+      "assets/**/*",
+      "package.json",
+      "!**/.devtools{,/**/*}",
+      "!**/*.{md,map}",
+      "!**/{.git,.github,.vscode,.idea}"
+    ]
+  }
 }

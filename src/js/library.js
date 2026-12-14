@@ -957,6 +957,26 @@
   };
 
   /**
+   * v1.16.0（#3）：统一的「取目录」入口。
+   *
+   * 书架里的追更检查、整本下载原来都是 `sourceToc(src, b.link)` ——
+   * 直接把书的详情页地址当目录页请求。详情与目录分页的站点因此永远拿到
+   * 0 章，且报错文案会误导用户去改选择器。
+   * 这里改走 sourceDetailToc：先解析详情，按 ruleBookInfo.tocUrl 找到目录页，
+   * 再抽章节，并把两种失败（请求失败 / 规则抽空）分开返回。
+   */
+  async function tocOf(src, link) {
+    const r = await window.folio.sourceDetailToc(src, link);
+    if (!r || !r.ok) return { ok: false, error: (r && r.error) || '', chapters: [] };
+    const d = r.data || {};
+    return {
+      ok: !d.tocErr,
+      error: d.tocErr || '',
+      chapters: d.chapters || [],
+    };
+  }
+
+  /**
    * v1.8.0：检查某本书是否有更新（重新拉目录，比对章节数）。
    * 有新增就把差值记到 b.updates 上，追更开关打开时给出提示。
    */
@@ -971,9 +991,10 @@
     }
     if (btn) { btn.disabled = true; btn.dataset.old = btn.innerHTML; btn.innerHTML = `<span class="spinner"></span>${esc(t('follow.checking'))}`; }
     try {
-      const toc = await window.folio.sourceToc(src, b.link);
+      /* v1.16.0（#3）：走合并入口，目录页生命周期地址由 detail.tocUrl 决定 */
+      const toc = await tocOf(src, b.link);
       if (!toc.ok) throw new Error(toc.error || 'toc failed');
-      const list = (toc.data && (toc.data.chapters || toc.data.list)) || [];
+      const list = toc.chapters;
       const total = list.length;
       const known = Number(b.chapters) || 0;
       const delta = Math.max(0, total - known);
@@ -1013,9 +1034,10 @@
     if (!src) { UI.toast(t('follow.noSource'), 'err'); return; }
     if (btn) { btn.disabled = true; btn.dataset.old = btn.innerHTML; btn.innerHTML = `<span class="spinner"></span>${esc(t('follow.downloading'))}`; }
     try {
-      const toc = await window.folio.sourceToc(src, b.link);
+      /* v1.16.0（#3）：同上 */
+      const toc = await tocOf(src, b.link);
       if (!toc.ok) throw new Error(toc.error || 'toc failed');
-      const chapters = (toc.data && (toc.data.chapters || toc.data.list)) || [];
+      const chapters = toc.chapters;
       if (!chapters.length) throw new Error(t('follow.noChapters'));
       const r = await window.folio.downloadBook({
         source: src,

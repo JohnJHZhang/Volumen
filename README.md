@@ -8,7 +8,7 @@
 
 整个应用**不依赖任何第三方运行时库**——EPUB 解析、ZIP 解包与打包、PDF 图像流提取、HTML 选择器引擎、编码嗅探、章节切分、MOBI 解析与格式转换、SMTP 客户端、WebDAV 客户端全部自研，安装包即开即用。它还内嵌了 6 款开源或免费商用字体，不依赖用户系统里装了什么字。
 
-- **当前版本**：1.15.0
+- **当前版本**：1.16.0
 - **支持平台**：macOS 11.0+（Apple Silicon / Intel）、Windows 10+（64 位）
 - **界面语言**：简体中文 · 繁體中文 · English · 한국어 · 日本語
 - **设计基调**：首页为 IT 遥测看板风格，内容页保持 Apple 简约风格
@@ -630,6 +630,21 @@ gh api -X PATCH repos/<owner>/<repo>/releases/assets/<id> -f name="Volumen-<vers
 | 9 | 优化 | 空状态吃掉版面 | `.empty-slim` + `_onlineTier` 档位，`302px → 106px` |
 | 10 | 优化 | 波纹图只有播放头在跳 | 改为整条随 `env` 伸缩 + 频谱纹理 + 播放头强调，attack/release 平滑 |
 | 11 | 修复 | 二级页头副标题残留 | 按模块写自己的副标题，未声明的写空 |
+
+---
+
+### 38. v1.16.0 变更速览
+
+| # | 类型 | 项目 | 详情 |
+| --- | --- | --- | --- |
+| 1 | 修复 | 目录规则抽不到章节（报「站点改版」） | `fetchDetail()` 补解析并返回 `ruleBookInfo.tocUrl`；前端改单次 `fetchDetailAndToc`，先取详情再拿 `tocUrl` 抓目录（原来两个请求都用详情页地址，必然 0 章） |
+| 2 | 修复 | 目录容器节点取不到链接 | `fetchToc()` 回落：标题试 `a@text`、链接试 `a@href`/`a@src`（`#list dd` + `@href` 是真实书源最常见的组合） |
+| 3 | 优化 | 目录健壮性 | 空规则按 9 种常见容器兜底、支持 `nextTocUrl` 分页（上限 30 页）、标题轻量清洗 |
+| 4 | 重做 | 一键制作书源导出格式 | 新增 `legadoize()`，CSS → Jsoup 三段式（`class.xxx` / `id.xxx` / `tag.a@href` / `tag.dl@tag.dd`），复合段退回 `@css:` 保底。修掉「能导入、搜不到」 |
+| 5 | 新增 | 目录入口自动发现 | `findTocLink()` 按 10 个文本词匹配（`开始阅读`/`查看目录`…），URL 形态兜底；跟随抓取后反推 `ruleBookInfo.tocUrl` |
+| 6 | 新增 | 解析器支持 `text.` 段 | `lib/html.js` 新增 `:contains()` 伪类，`legadoSel()` 映射 `text.xxx`；修 `splitSelector` 括号内空格被劈开 |
+| 7 | 重做 | 波纹高度跟进度走 | 根因是 `peaks` 来自 `fakePeaks()` 伪随机数。改为频谱 100% 主导、播放头不参与高度；`smoothingTimeConstant` 0.72→0.52、逐 bin 快起慢落、新增自动增益 `wave.agc` |
+| 8 | 验证 | 回归与诊断 | 冒烟 166 条全 PASS（基线 161 + 新增 5）；目录诊断 14 项全 PASS |
 
 ---
 

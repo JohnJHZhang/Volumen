@@ -2229,14 +2229,14 @@ async function run(win) {
       source: { bookSourceName: '冒烟测试站', bookSourceUrl: 'https://mk-smoke.test',
         searchUrl: '/search?q={{key}}', checkKeyWord: '三体',
         ruleSearch: { bookList: '.result-item', name: 'a@text', cover: 'img@src', bookUrl: 'a@href' },
-        ruleBookInfo: { name: 'h1' }, ruleToc: { chapterList: 'dl dd' },
+        ruleBookInfo: { name: 'h1', tocUrl: 'text.查看目录@href' }, ruleToc: { chapterList: 'dl dd' },
         ruleContent: { content: '#content' } },
     };
     fake.legacy = {
       bookSourceName: '冒烟测试站', bookSourceUrl: 'https://mk-smoke.test',
       searchUrl: '/search?q={{key}}', checkKeyWord: '三体',
       ruleSearch: { bookList: '.result-item', name: 'a@text', coverUrl: 'img@src', bookUrl: 'a@href' },
-      ruleBookInfo: { name: 'h1' }, ruleToc: { chapterList: 'dl dd' }, ruleContent: { content: '#content' },
+      ruleBookInfo: { name: 'h1', tocUrl: 'text.查看目录@href' }, ruleToc: { chapterList: 'dl dd' }, ruleContent: { content: '#content' },
     };
     // 直接喂给渲染函数
     window.TOOLS.showPanel('maker'); await w(160);
@@ -2247,11 +2247,27 @@ async function run(win) {
     if (imported) window.S.state.index.sources = api.data.sources;
     const exp = await window.folio.makerExport(fake);
     let legadoOk = false;
+    let segs = {};
     if (exp.ok && exp.data) {
       const arr = JSON.parse(exp.data.json);
+      /*
+       * v1.16.0（#1）：导出格式从「内部裸 CSS」改为 Legado 默认三段式。
+       * v1.15.0 那版断言查的是 coverUrl === 'img@src'，而裸选择器写进
+       * Legado 是读不出来的（能导入、搜不到），正是这次要修的东西，
+       * 所以断言也跟着换成三段式判据。
+       * 注意：这段注释在模板字符串里，不能出现反引号。
+       */
       legadoOk = Array.isArray(arr) && arr[0].bookSourceName === '冒烟测试站'
-        && arr[0].ruleSearch && arr[0].ruleSearch.coverUrl === 'img@src'
+        && arr[0].ruleSearch && arr[0].ruleSearch.coverUrl === 'tag.img@src'
         && !('search' in arr[0]);
+      const r = arr[0] || {};
+      segs = {
+        bookList: (r.ruleSearch || {}).bookList,
+        name: (r.ruleSearch || {}).name,
+        chapterList: (r.ruleToc || {}).chapterList,
+        content: (r.ruleContent || {}).content,
+        tocUrl: (r.ruleBookInfo || {}).tocUrl,
+      };
     }
     // 清理
     const r2 = await window.folio.loadIndex();
@@ -2261,12 +2277,104 @@ async function run(win) {
       await window.folio.saveIndex(idx);
       window.S.state.index.sources = idx.sources;
     }
-    return { imported, legadoOk, name: exp.ok ? exp.data.name : '' };
+    return { imported, legadoOk, segs, name: exp.ok ? exp.data.name : '' };
   })()`);
   log('v1.15.0 maker: import writes into the source index',
     mkFlow.imported === true, `imported=${mkFlow.imported}`);
   log('v1.15.0 maker: export produces Legado-compatible json',
     mkFlow.legadoOk === true, `legado=${mkFlow.legadoOk} name="${mkFlow.name}"`);
+
+  /*
+   * v1.16.0（#1）：导出的每一段都必须是 Legado 认识的写法。
+   * 判据：
+   *   · 出现 `class.` / `id.` / `tag.` / `text.` 段名或 `@css:` 显式前缀
+   *   · 绝不出现裸 CSS（以 . / # / [ 开头且没有段名前缀）
+   * 这是「导入后能搜到」的最低要求，也是上一版最大的问题。
+   */
+  const seg = mkFlow.segs || {};
+  const isLegadoRule = (v) => {
+    const s = String(v || '').trim();
+    if (!s) return true;                                 // 空规则允许
+    if (/^@(css|xpath|json|js):/i.test(s)) return true;  // 显式前缀
+    if (/^(class|id|tag|text|children)[.!]/.test(s) || s === 'children') return true;
+    if (s.startsWith('<js>') || s.startsWith('@js:')) return true;
+    return false;
+  };
+  const badSegs = Object.entries(seg).filter(([, v]) => !isLegadoRule(v));
+  log('v1.16.0 maker: every rule segment uses Legado syntax (no bare CSS)',
+    Object.keys(seg).length >= 5 && badSegs.length === 0,
+    `segs=${JSON.stringify(seg)} bad=[${badSegs.map(([k, v]) => k + '=' + v).join(', ')}]`);
+
+  /*
+   * v1.16.0（#3）：详情/目录分离的站点，导出的书源必须带 ruleBookInfo.tocUrl。
+   * 少了它，导入后抓目录用的还是详情页地址 —— 用户看到的就是
+   * 「目录规则没抽到任何章节」。
+   */
+  log('v1.16.0 maker: separated toc page produces a tocUrl rule',
+    String(seg.tocUrl || '').length > 0, `tocUrl="${seg.tocUrl}"`);
+
+  /*
+   * v1.16.0（#2）：波纹高度必须由声音决定，不能随播放进度变化。
+   *
+   * 用户两次反馈「依旧根据播放进度展示」，根因是 barValue 里有播放头附近的
+   * 高度抬升 —— 那是唯一能让高度随 currentTime 变的东西。这版已归零。
+   * 判据直接用 AB._barValue 的真值比对：
+   *   · 同一份频谱、不同 playedIdx → 逐柱高度必须完全一致
+   *   · 不同能量档位 → 平均高度必须单调递增
+   */
+  const waveFlow = await js(`(() => {
+    const AB = window.AB;
+    if (!AB || typeof AB._barValue !== 'function' || !AB._wave) {
+      return { err: 'AB 调试入口不可用' };
+    }
+    const n = 48;
+    const peaks = Array.from({ length: n }, (_, i) => 0.3 + 0.5 * Math.abs(Math.sin(i * 0.9)));
+    const band = Array.from({ length: n }, (_, i) => {
+      const f = i / n;
+      return Math.max(0, 0.42 * Math.exp(-f * 2.2) * (0.75 + 0.5 * Math.sin(i * 1.3)));
+    });
+    const set = (b, env, agc) => { AB._wave.live = b; AB._wave.env = env; AB._wave.agc = agc; };
+    const vec = (pi) => Array.from({ length: n }, (_, i) => AB._barValue(i, n, peaks, pi, true));
+    const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+
+    // A) 进度无关
+    set(band, 0.24, 0.5);
+    const v0 = vec(0), vMid = vec(24), vEnd = vec(n - 1);
+    let dProg = 0;
+    for (let i = 0; i < n; i++) {
+      dProg = Math.max(dProg, Math.abs(v0[i] - vMid[i]), Math.abs(v0[i] - vEnd[i]));
+    }
+
+    // B) 随声音变化
+    set(band.map(v => v * 0.25), 0.06, 0.5);   const q = mean(vec(24));
+    set(band, 0.24, 0.5);                       const m = mean(vec(24));
+    set(band.map(v => Math.min(1, v * 2.1)), 0.4, 0.5); const l = mean(vec(24));
+
+    // C) 频谱形状决定高度形状
+    set(band.map((v, i) => i < n / 2 ? v : v * 0.1), 0.24, 0.5); const hl = vec(24);
+    set(band.map((v, i) => i < n / 2 ? v * 0.1 : v), 0.24, 0.5); const hr = vec(24);
+    let dShape = 0;
+    for (let i = 0; i < n; i++) dShape = Math.max(dShape, Math.abs(hl[i] - hr[i]));
+
+    // D) 没有实时数据时退回静态骨架
+    const off = Array.from({ length: n }, (_, i) => AB._barValue(i, n, peaks, 24, false));
+    let dOff = 0;
+    for (let i = 0; i < n; i++) dOff = Math.max(dOff, Math.abs(off[i] - peaks[i]));
+
+    // 复原本地状态，避免影响后面的用例
+    AB._wave.live = null; AB._wave.env = 0; AB._wave.agc = 0;
+    return { dProg: +dProg.toFixed(4), q: +q.toFixed(4), m: +m.toFixed(4),
+             l: +l.toFixed(4), dShape: +dShape.toFixed(4), dOff: +dOff.toFixed(4) };
+  })()`);
+  log('v1.16.0 wave: bar height ignores playback progress',
+    !waveFlow.err && waveFlow.dProg === 0,
+    waveFlow.err || `maxDiff=${waveFlow.dProg} (需 0，表示高度与进度完全解耦)`);
+  log('v1.16.0 wave: bar height follows real loudness and spectrum',
+    !waveFlow.err && waveFlow.q < waveFlow.m && waveFlow.m < waveFlow.l && waveFlow.dShape >= 0.2,
+    waveFlow.err || `quiet=${waveFlow.q} < normal=${waveFlow.m} < loud=${waveFlow.l} · shapeDiff=${waveFlow.dShape}`);
+  log('v1.16.0 wave: falls back to the static骨架 when no live data',
+    !waveFlow.err && waveFlow.dOff <= 0.001,
+    waveFlow.err || `maxDiff=${waveFlow.dOff}`);
 
   // #6-a 空状态瘦身：有在线结果时不再吃满版面
   const slimFlow = await js(`(async () => {
