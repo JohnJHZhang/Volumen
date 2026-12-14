@@ -2610,6 +2610,172 @@ async function run(win) {
     window.S.state.index.sources = window.S.state.index.sources.filter(s => s.id !== 'shot-src');
     window.SRC.clearOnlineCache(); window.SRC.clearOnline(); })()`);
 
+  /* ================= v1.17.0 新增用例 ================= */
+  /*
+   * #1 有声书进度条：根因是 CSS 权重（全局 input[type=range]{width:108px} 的
+   * (0,1,1) 压过 .ab-seek 的 (0,1,0)），只量宽度就能验，不需要真播音频。
+   */
+  const seek117 = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    document.getElementById('abook').classList.add('on');
+    await w(120);
+    const seek = document.getElementById('abSeek');
+    const cur = document.getElementById('abCur');
+    const dur = document.getElementById('abDur');
+    if (!seek) return { err: 'no #abSeek' };
+    const box = seek.parentElement;
+    const seekW = seek.getBoundingClientRect().width;
+    const boxW = box ? box.getBoundingClientRect().width : 0;
+    /* 全局规则若还在生效，临时插一个普通 range 应该还是 108px */
+    const probe = document.createElement('input');
+    probe.type = 'range';
+    document.getElementById('abook').appendChild(probe);
+    const probeW = probe.getBoundingClientRect().width;
+    probe.remove();
+    document.getElementById('abook').classList.remove('on');
+    return {
+      seekW: Math.round(seekW), boxW: Math.round(boxW),
+      ratio: boxW > 0 ? +(seekW / boxW).toFixed(3) : 0,
+      probeW: Math.round(probeW),
+      cur: cur ? cur.textContent : '',
+      dur: dur ? dur.textContent : '',
+    };
+  })()`);
+  log('v1.17.0 seek: progress bar spans the full width',
+    !seek117.err && seek117.seekW > 200 && seek117.ratio >= 0.95,
+    seek117.err || `${seek117.seekW}px / ${seek117.boxW}px = ${seek117.ratio}`);
+  log('v1.17.0 seek: both ends are HH:MM:SS so they never shift',
+    !seek117.err && /^\d{2}:\d{2}:\d{2}$/.test(seek117.cur) && /^\d{2}:\d{2}:\d{2}$/.test(seek117.dur),
+    seek117.err || `cur="${seek117.cur}" dur="${seek117.dur}"`);
+  log('v1.17.0 seek: global range rule is untouched',
+    !seek117.err && seek117.probeW === 108,
+    seek117.err || `probeW=${seek117.probeW} (需 108，表示只提高了 .ab-seek 的权重)`);
+
+  /*
+   * #6 全选：五个视图都要有入口，且全选只作用于「当前可见项」。
+   * 隐私空间没解锁时可见集为空，按钮必须隐藏 —— 这是最容易漏的边界。
+   */
+  const selAll117 = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    /* typeKey 只看 type（不看 format），所以有声书 / 漫画要靠 type 区分 */
+    const mk = (id, type, extra) => Object.assign({ id, title: 'T' + id, author: 'A', format: 'TXT',
+      type: type || 'book', chapters: 3, words: 1000, sizeLabel: '1 KB',
+      addedAt: Date.now(), progress: 0, lastChapter: 0, favorite: false, shelfId: null, tags: [] }, extra || {});
+    window.S.state.index.books = [
+      mk('b1'), mk('b2'), mk('b3', 'book', { favorite: true }),
+      mk('b4', 'audiobook'), mk('b5', 'comic'), mk('b6', 'audio'),
+    ];
+    window.S.saveNow();
+    const btn = document.getElementById('btnSelectAll');
+    const out = {};
+    for (const v of ['library', 'audiobooks', 'comics', 'favorites', 'privacy']) {
+      window.App.goto(v); await w(200);
+      out[v] = { hidden: !btn || btn.classList.contains('hide') };
+    }
+    /* 书架全选 */
+    window.App.goto('library'); await w(220);
+    const ids = window.LIB.visibleIds();
+    window.LIB.selectAll(true); await w(180);
+    out.allOn = window.S.state.selection.size;
+    out.allVisible = ids.length;
+    out.picked = document.querySelectorAll('#libBody .picked').length;
+    out.ariaOn = btn ? btn.getAttribute('aria-pressed') : '';
+    out.btnTitle = btn ? btn.title : '';
+    /* 反选 */
+    window.LIB.selectAll(false); await w(160);
+    out.afterUnselect = window.S.state.selection.size;
+    window.LIB.exitSelect(); await w(160);
+    return out;
+  })()`);
+  log('v1.17.0 select-all: entry visible in library / audiobooks / comics / favorites',
+    !selAll117.error && !selAll117.library.hidden && !selAll117.audiobooks.hidden
+      && !selAll117.comics.hidden && !selAll117.favorites.hidden,
+    selAll117.error || JSON.stringify(selAll117));
+  log('v1.17.0 select-all: privacy hides the entry until unlocked',
+    !selAll117.error && selAll117.privacy.hidden,
+    selAll117.error || `hidden=${selAll117.privacy.hidden} (空可见集时应隐藏)`);
+  log('v1.17.0 select-all: selects exactly the visible items',
+    !selAll117.error && selAll117.allOn === selAll117.allVisible && selAll117.picked === selAll117.allVisible,
+    selAll117.error || `selected=${selAll117.allOn} visible=${selAll117.allVisible} picked=${selAll117.picked}`);
+  log('v1.17.0 select-all: toolbar button reflects the state',
+    !selAll117.error && selAll117.ariaOn === 'true' && !!selAll117.btnTitle,
+    selAll117.error || `aria-pressed=${selAll117.ariaOn} title="${selAll117.btnTitle}"`);
+  log('v1.17.0 select-all: toggling off clears the selection',
+    !selAll117.error && selAll117.afterUnselect === 0,
+    selAll117.error || `size=${selAll117.afterUnselect}`);
+
+  /*
+   * #4 网页搜书：模式互斥 + 网址识别 + 结果区容器。
+   * 真抓网放在 diag-websearch-1170.js 里用本地假站点验，这里只验界面开关。
+   */
+  const web117 = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.App.goto('search'); await w(220);
+    const sel = document.getElementById('searchMode');
+    const bar = document.getElementById('webSearchBar');
+    const box = document.getElementById('webSearch');
+    const out = { hasSel: !!sel, hasBar: !!bar, hasBox: !!box };
+    out.opts = sel ? Array.from(sel.options).map(o => o.value) : [];
+    window.S.state.settings.searchMode = 'web'; window.WS.syncModeUI(); await w(120);
+    out.barOnWeb = bar ? !bar.classList.contains('hide') : false;
+    out.modeWeb = window.WS.mode();
+    window.S.state.settings.searchMode = 'src'; window.WS.syncModeUI(); await w(120);
+    out.barOnSrc = bar ? bar.classList.contains('hide') : false;
+    out.modeSrc = window.WS.mode();
+    /* 网址 vs 关键词 */
+    out.urlDirect = window.WS._resolveInput('https://a.com/b');
+    out.bareHost = window.WS._resolveInput('www.a.com');
+    out.keyword = window.WS._resolveInput('三体');
+    return out;
+  })()`);
+  log('v1.17.0 web-search: mode dropdown offers 书源 / 网页',
+    !web117.error && web117.hasSel && web117.opts.join(',') === 'src,web',
+    web117.error || `options=${(web117.opts || []).join(',')}`);
+  log('v1.17.0 web-search: engine bar shows only in web mode',
+    !web117.error && web117.barOnWeb && web117.barOnSrc && web117.modeWeb === 'web' && web117.modeSrc === 'src',
+    web117.error || `web=${web117.barOnWeb}/${web117.modeWeb} src=${web117.barOnSrc}/${web117.modeSrc}`);
+  log('v1.17.0 web-search: pasted url opens directly, keywords go to the engine',
+    !web117.error && web117.urlDirect === 'https://a.com/b'
+      && web117.bareHost === 'https://www.a.com' && /bing\.com/.test(web117.keyword || ''),
+    web117.error || `url=${web117.urlDirect} bare=${web117.bareHost} kw=${(web117.keyword || '').slice(0, 40)}`);
+
+  /*
+   * #4b 坚果云云同步：必须是功能管理下的独立二级菜单，且地址不用填。
+   * 真连服务器放在 diag-jianguo-1170.js 里用 WebDAV 桩验。
+   */
+  const jg117 = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.App.goto('sources'); await w(220);
+    window.TOOLS.showPanel(null); await w(140);
+    const card = document.getElementById('hubJianguo');
+    window.TOOLS.showPanel('jianguo'); await w(240);
+    const panel = document.getElementById('srcPanelJianguo');
+    const out = {
+      card: !!card,
+      panel: !!panel,
+      on: panel ? panel.classList.contains('on') : false,
+      title: (document.getElementById('srcSubTitle') || {}).textContent || '',
+      hasUser: !!document.getElementById('jgUser'),
+      hasPass: !!document.getElementById('jgPass'),
+      hasAuto: !!document.getElementById('jgAuto'),
+      hasPushSrc: !!document.getElementById('jgPushSrc'),
+      hasPushBak: !!document.getElementById('jgPushBak'),
+    };
+    /* 地址由主进程补，界面上不该有输入框 */
+    out.hasUrlField = !!document.getElementById('jgUrl');
+    window.TOOLS.showPanel(null); await w(160);
+    return out;
+  })()`);
+  log('v1.17.0 jianguoyun: its own second-level page under 功能管理',
+    !jg117.error && jg117.card && jg117.panel && jg117.on && !!jg117.title,
+    jg117.error || `card=${jg117.card} on=${jg117.on} title="${jg117.title}"`);
+  log('v1.17.0 jianguoyun: form asks for account + app password only',
+    !jg117.error && jg117.hasUser && jg117.hasPass && !jg117.hasUrlField,
+    jg117.error || `user=${jg117.hasUser} pass=${jg117.hasPass} urlField=${jg117.hasUrlField}`);
+  log('v1.17.0 jianguoyun: offers source sync, full backup and auto sync',
+    !jg117.error && jg117.hasPushSrc && jg117.hasPushBak && jg117.hasAuto,
+    jg117.error || `src=${jg117.hasPushSrc} bak=${jg117.hasPushBak} auto=${jg117.hasAuto}`);
+
   /* ---- v1.15.0 新增截图：#6 空态瘦身 / #3 净化规则 / #4 一键制作书源 ---- */
   await shot('24-search-empty-slim', `(async () => {
     const w = (ms) => new Promise(r => setTimeout(r, ms));
@@ -2639,6 +2805,15 @@ async function run(win) {
         regex: true, scope: 'text', enabled: false, hits: 0 },
     ];
     window.TOOLS.showPanel('cleanup'); await w(280);
+  })()`);
+
+  await shot('27-jianguo-panel', `(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.App.goto('sources'); await w(220);
+    window.S.state.settings.jianguo = { user: 'reader@example.com', pass: 'app-pass',
+      dir: '/Volumen', auto: true, lastSyncAt: Date.now() - 3600 * 1000 };
+    window.S.saveSettings();
+    window.TOOLS.showPanel('jianguo'); await w(300);
   })()`);
 
   await shot('26-maker-panel', `(async () => {

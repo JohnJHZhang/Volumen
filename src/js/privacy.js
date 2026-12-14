@@ -446,6 +446,8 @@
       : gridHTML(items);
     el.body.innerHTML = `${bar}${bodyHTML}`;
     bindGroupsBar(el.body);
+    /* v1.17.0（#6）：重绘后把选中高亮和全选按钮状态接回去 */
+    if (window.LIB && LIB.syncSelection) LIB.syncSelection();
   }
 
   /* ---------- 打开条目 ---------- */
@@ -456,6 +458,20 @@
     if (kind === 'comic' && window.CM) CM.open(id);
     else if (kind === 'audiobook' && window.AB) AB.open(id);
     else if (window.RD) RD.open(id);
+  }
+
+  /**
+   * v1.17.0（#6）：当前隐私空间「看得见」的条目 id，供 LIB.selectAll 取用。
+   *
+   * 隐私空间不走 LIB.render（有自己的锁屏与网格），所以不能靠 S.filtered()
+   * 反推屏幕上有什么。这里直接读容器里的 [data-id]：渲染进 DOM 的自然就是
+   * 当前分组 + 排序 + 类型筛选之后那一批，全选跟着它走最不容易错。
+   * 未解锁时容器里是锁屏，[data-id] 取不到，天然返回空。
+   */
+  function visibleIds() {
+    if (!el.body) return [];
+    if (!S.privacyUnlocked()) return [];
+    return U.$$('[data-id]', el.body).map((n) => n.dataset.id).filter(Boolean);
   }
 
   /* ---------- 初始化 ---------- */
@@ -546,6 +562,18 @@
     el.body && el.body.addEventListener('click', (e) => {
       const host = e.target.closest('[data-id]');
       if (!host || e.target.closest('[data-gshelf]')) return;
+      /*
+       * v1.17.0（#6）：多选模式下点击 = 切换选中，不再直接打开。
+       * 原来这里无条件 openItem，于是「全选」在隐私空间永远点不出效果——
+       * 点一下就把书打开了，选中集合根本没机会变化。
+       */
+      if (S.state.selectMode) {
+        const id = host.dataset.id;
+        if (S.state.selection.has(id)) S.state.selection.delete(id);
+        else S.state.selection.add(id);
+        LIB.syncSelection();
+        return;
+      }
       openItem(host.dataset.id);
     });
 
@@ -556,6 +584,13 @@
       const id = host.dataset.id;
       const b = S.findBook(id);
       UI.menuAt({ x: e.clientX, y: e.clientY }, [
+        /* v1.17.0（#6）：隐私空间也要能进多选，否则全选按钮无从触发 */
+        { label: t('tool.select'), icon: 'check', onClick: () => {
+          LIB.enterSelect();
+          S.state.selection.add(id);
+          LIB.syncSelection();
+        } },
+        { sep: true },
         { label: t('privacy.moveOut'), icon: 'unlock', onClick: () => {
           S.setPrivate([id], false);
           UI.toast(t('privacy.movedOut', { name: b ? b.title : '' }));
@@ -571,7 +606,7 @@
   }
 
   window.PRIV = {
-    init, render,
+    init, render, visibleIds,
     openDialog,
     isOpen: () => !!(el.lock && el.lock.classList.contains('on')),
     closeDialog,

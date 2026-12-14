@@ -19,6 +19,9 @@ const engine = require('./lib/source-engine');
 const cleanup = require('./lib/cleanup');
 /* v1.15.0（#4）：一键制作书源（站点结构探测 + 规则生成） */
 const maker = require('./lib/source-maker');
+/* v1.17.0（#4）：网页搜书需要在主进程侧解析 HTML，复用已有的抽取与文本工具 */
+const hx = require('./lib/extract');
+const htmlLib = require('./lib/html');
 const webdav = require('./lib/webdav');
 const smtp = require('./lib/smtp');
 const platforms = require('./lib/platforms');
@@ -1040,6 +1043,166 @@ ${navItems}
     return { added, sources: idx.sources };
   });
 
+  /**
+   * v1.17.0（#4）：网页搜书 —— 抓一页，在本机判断「这页是什么」。
+   *
+   * 对标 MoRead 的「网页搜书（搜索页的一种模式）」：不依赖用户已导入书源，
+   * 直接把搜索引擎结果页或小说站页面抓回来解析。渲染层只负责画，
+   * 判定全在这里做，理由是字符编码、反爬页识别、相对路径补齐
+   * 都必须在拿到原始 HTML 的地方处理，交给渲染层只会拿到已解码的碎信息。
+   *
+   * 返回按「这页是什么」分类，渲染层据此决定卡片长什么样：
+   *   serp      搜索引擎结果页 → 列站点入口
+   *   toc       目录页         → 可直接入架（章节数已知）
+   *   book      详情页         → 可入架（再跟一次目录）
+   *   content   正文页         → 可当单章订阅
+   *   blocked   反爬/验证页    → 明确告知，不假装是空页面
+   *   unknown   认不出来       → 如实说
+   */
+  handle('web:fetch', async (rawUrl, opts) => {
+    opts = opts || {};
+    const input = String(rawUrl || '').trim();
+    if (!input) throw new Error('请输入网址或书名');
+    const url = /^https?:\/\//i.test(input) ? input
+      : (/^[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(input) ? 'https://' + input : '');
+    if (!url) throw new Error('不是有效的网址');
+
+    const r = await fetchText(url, { timeout: opts.timeout || 18000 });
+    const html = String(r.body || '');
+    const finalUrl = url;
+    const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '';
+    const plain = title.replace(/<[^>]+>/g, '').trim();
+
+    /* ---------- 反爬 / 验证页 ---------- */
+    /*
+     * 这类页面通常很短、且带验证关键词。不单独识别的话会被判成
+     * 「unknown」，用户看到「认不出来」会以为是自己粘错了网址。
+     */
+    const blockedRe = /(cf-browser-verification|cloudflare|请开启\s*javascript|安全验证|人机验证|访问验证|滑动验证|verify you are human|captcha)/i;
+    const shortBody = String(html.replace(/<script[\s\S]*?<\/script>/gi, '')).length < 4000;
+    if (blockedRe.test(html) && shortBody) {
+      return {
+        kind: 'blocked', url: finalUrl, title: plain,
+        error: /cloudflare/i.test(html) ? 'cloudflare' : 'verify',
+      };
+    }
+    if (r.status >= 400) {
+      return { kind: 'blocked', url: finalUrl, title: plain, error: 'HTTP ' + r.status };
+    }
+
+    /* ---------- 搜索引擎结果页 ---------- */
+    const host = (finalUrl.match(/^https?:\/\/([^\/?#]+)/i) || [])[1] || '';
+    const bareHost = host.replace(/^www\./, '');
+    const isSerpHost = /(^|\.)(bing|baidu|sogou|so|google|sm|yandex|duckduckgo)\.(com|cn|net)$/i.test(bareHost);
+    /*
+     * 只看域名不够：
+     *   · 部分引擎有镜像域名（cn.bing.com、m.baidu.com 已覆盖，但还有各类中转）；
+     *   · 镜像站、代理站、自定义搜索页的域名完全不是这几家；
+     *   · 用户也可能把「结果页 URL」直接粘进来。
+     * 所以再做一次结构识别：命中 ≥4 条「标题+外链」且外链域名高度分散，就当结果页。
+     * 结构识别只对「不像书页」的页面生效，避免把目录页误判成结果页。
+     */
+    const serpProbe = (() => {
+      const SERP_SELS = ['li.b_algo h2 a', '#content_left h3 a', 'h3 a', '.result h3 a', '.vrwrap h3 a'];
+      let best = [];
+      for (const sel of SERP_SELS) {
+        let nodes = [];
+        try { nodes = hx.nodesOf(html, sel).nodes || []; } catch (_) { continue; }
+        const items = [];
+        for (const n of nodes) {
+          /* 节点上的文本要经 hx.pick('@text')；htmlLib.textOf 收的是 HTML 字符串，喂节点对象会得到空串 */
+          const t = String(hx.pick(n, '@text') || '').trim().replace(/\s+/g, ' ');
+          if (!t || t.length > 90) continue;
+          const h = hx.pick(n, '@href') || '';
+          if (!/^https?:/i.test(h)) continue;
+          /* 「网页 / 图片 / 视频」这类导航项与备案信息都不是结果 */
+          if (/^(网页|图片|视频|地图|词典|学术|航班|搜索|更多|全部|资讯|知道|文库|经验|音乐|翻译|购物|新闻|贴吧|百科|登录|注册|首页)$/.test(t)) continue;
+          if (/备案|ICP备|公网安备|增值电信|许可证|隐私|条款|举报|营业执照|关于我们|联系我们|帮助中心|广告合作/i.test(t)) continue;
+          try { if (new URL(h).host === bareHost) continue; } catch (_) {}
+          items.push({ title: t, url: h, host: (h.match(/^https?:\/\/([^\/?#]+)/i) || [])[1] || '' });
+        }
+        if (items.length > best.length) best = items;
+      }
+      const seen = new Set();
+      const uniq = [];
+      for (const it of best) {
+        if (seen.has(it.url)) continue;
+        seen.add(it.url);
+        uniq.push(it);
+      }
+      return { items: uniq, hosts: new Set(uniq.map((x) => x.host)).size };
+    })();
+
+    /* 像书页的页面不抢着当结果页：目录体量、长正文都说明它是内容页 */
+    const tocPeek = maker.probeToc(html, finalUrl);
+    const contentPeek = maker.probeContent(html);
+    const looksLikePage = !!(tocPeek && tocPeek.count >= 3) || !!(contentPeek && contentPeek.len >= 800);
+
+    if (isSerpHost || (!looksLikePage && serpProbe.items.length >= 4 && serpProbe.hosts >= 2)) {
+      return { kind: 'serp', url: finalUrl, title: plain, items: serpProbe.items.slice(0, 60) };
+    }
+
+    /* ---------- 目录页 / 详情页 / 正文页 ---------- */
+    const toc = tocPeek;
+    const content = contentPeek;
+    const h1 = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1] || '';
+    const bookName = String(h1.replace(/<[^>]+>/g, '') || plain || '').trim().slice(0, 80);
+    const intro = '';
+
+    if (toc && toc.count >= 3) {
+      return {
+        kind: 'toc', url: finalUrl, title: plain, name: bookName,
+        chapters: toc.count, tocSel: toc.sel,
+        sample: (toc.sample || []).slice(0, 6),
+        hasContent: !!content,
+      };
+    }
+    if (content) {
+      /* 有正文没目录 —— 多半是章节正文页，或者整本单页 */
+      return {
+        kind: 'content', url: finalUrl, title: plain, name: bookName,
+        words: content.len, contentSel: content.sel,
+      };
+    }
+    if (h1 || /(小说|book|read|novel)/i.test(bareHost)) {
+      /* 像书的详情页，但目录要再跟一次（交给渲染层点「看目录」） */
+      return { kind: 'book', url: finalUrl, title: plain, name: bookName, intro };
+    }
+    return { kind: 'unknown', url: finalUrl, title: plain };
+  });
+
+  /**
+   * 把网页搜到的页面拼成一个书源（供入架使用）。
+   *
+   * v1.17.0（#4）修正：这里必须返回**本项目的内部规范化格式**，
+   * 而不是 Legado 原始字段名。入架、换源、补目录、抓正文全都直接读
+   * `source.url` / `source.toc.list` / `source.chapter.content`，
+   * 早期版本返回 bookSourceUrl/ruleToc 会让 downloadBook 拿到空规则，
+   * 表现为「入架成功但一章都抓不到」。
+   * 所以先按 Legado 写，再统一过一遍 engine.normalizeSource。
+   */
+  handle('web:makeSource', async (payload) => {
+    const p = payload || {};
+    const u = String(p.url || '').trim();
+    if (!u) throw new Error('缺少页面地址');
+    const host = (u.match(/^https?:\/\/([^\/?#]+)/i) || [])[1] || 'web';
+    const name = String(p.name || host).trim();
+    const raw = {
+      bookSourceName: name,
+      bookSourceUrl: 'https://' + host,
+      bookSourceGroup: '网页搜书',
+      enabled: true,
+      searchUrl: '',
+      ruleSearch: {},
+      ruleBookInfo: { name: 'h1@text', tocUrl: '' },
+      ruleToc: { chapterList: p.tocSel || '', chapterName: 'a@text', chapterUrl: 'a@href' },
+      ruleContent: { content: p.contentSel || '' },
+    };
+    const list = engine.normalizeSource(raw);
+    if (!list.length) throw new Error('无法为这个页面生成书源');
+    return { source: list[0], name, host };
+  });
+
   /** 导出为 .json（Legado 兼容数组），落盘由渲染层选路径 */
   handle('maker:export', async (payload) => {
     const one = payload && payload.source ? payload.source : payload;
@@ -1122,6 +1285,75 @@ ${navItems}
     engine.fetchChapterByLink(sources, target, opts || {}));
 
   /* --- 网络书入库 --- */
+  /*
+   * v1.17.0（#2/#3）：只登记书籍条目，不抓正文。
+   *
+   * 为什么需要它：原来「加入书架」必须先把目录抓下来、再把每章正文抓下来，
+   * 任何一步失败就整条中止。但目录抓取恰恰是最容易被站点反爬/改版影响的
+   * 环节，于是出现「搜到了书、点加入书架、报目录没抽到章节、什么也没进书架」
+   * —— 用户的核心诉求是「先把书收进书架」，而不是「一次就把全本下完」。
+   *
+   * 现在把它拆成两步：
+   *   1) 加入书架 = 登记条目（书名/作者/封面/书源/链接/目录地址），立刻可见；
+   *   2) 正文按需抓取 = 用户点开读的时候，或显式点「缓存全本」时才跑。
+   *
+   * 目录抓不到也照样入架，详情页会给「重试补目录」，阅读时也会再试一次。
+   */
+  handle('net:addToShelf', async (payload) => {
+    const { source, book, chapters, detail } = payload || {};
+    const src = source || {};
+    const link = String(book.link || '');
+    /*
+     * id 的算法必须与 net:downloadBook 完全一致，否则「先入架、后补正文」
+     * 两条路径会算出两个不同的 id，正文永远对不上条目。
+     */
+    const id = 'net-' + store.hashId((book.sourceUrl || '') + link);
+    const d = detail || {};
+    const toc = Array.isArray(chapters) ? chapters : [];
+
+    let cover = '';
+    let coverUrl = '';
+    const coverSrc = d.cover || book.cover || '';
+    if (coverSrc) {
+      try {
+        const res = await net.fetch(coverSrc);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 1024) {
+          cover = store.saveCover(id, buf, path.extname(new URL(coverSrc).pathname) || '.jpg');
+          coverUrl = store.coverUrl(cover);
+        }
+      } catch (_) { /* 封面拿不到不影响入架 */ }
+    }
+
+    /*
+     * 目录能拿到就先落一份只有标题的章节表，阅读器据此显示目录；
+     * 拿不到就留 0 章，由「补目录」在详情页/阅读时补齐。
+     * 这里不写正文文件 —— 没有正文的空壳章节会让 book:chapters 有内容、
+     * book:chapter 却是空的，阅读器反而更困惑。
+     */
+    return {
+      book: {
+        id, type: 'book', format: 'NET',
+        title: d.name || book.name || book.title || '',
+        author: d.author || book.author || '',
+        intro: d.intro || book.intro || '',
+        cover, coverUrl,
+        chapters: toc.length,
+        words: 0,
+        sizeLabel: '在线书源',
+        sourceName: book.sourceName || src.name || '',
+        sourceUrl: book.sourceUrl || src.bookSourceUrl || '',
+        link,
+        /* 目录页地址留痕：站点详情页与目录页分离时，靠它重试补目录 */
+        tocUrl: (detail && detail.tocUrl) || '',
+        sourceId: src.name || book.sourceId || '',
+        addedAt: Date.now(), progress: 0, lastChapter: 0,
+        favorite: false, shelfId: null, tags: [],
+      },
+      tocCount: toc.length,
+    };
+  });
+
   handle('net:downloadBook', async (payload) => {
     const { source, book, chapters, concurrency = 4 } = payload;
     const id = 'net-' + store.hashId(book.sourceUrl + book.link);
@@ -1405,6 +1637,120 @@ ${navItems}
     return { name, path: local, bytes: buf.length };
   });
   handle('webdav:remove', (cfg, name) => webdav.remove(cfg || {}, name));
+
+  /* ================= v1.17.0（#4b）坚果云云同步 =================
+   *
+   * 坚果云走标准 WebDAV，但只能通过「应用密码」，且 WebDAV 端点固定是
+   *   https://dav.jianguoyun.com/dav/
+   * 用户在这里通常只填账号（邮箱）+ 应用密码，不该让他自己拼地址。
+   * 所以这一组 IPC 收 `{ user, pass, dir }`，地址和默认目录由主进程补。
+   *
+   * 与前一组 webdav:* 的分工：
+   *   webdav:*     设置页里的通用 WebDAV（整包备份 zip）
+   *   jianguo:*    功能管理 → 坚果云云同步（书源包 / 整包，独立二级菜单）
+   */
+  const JG_HOST = 'https://dav.jianguoyun.com/dav';
+  function jgCfg(raw) {
+    const c = raw || {};
+    return {
+      url: String(c.url || JG_HOST).trim() || JG_HOST,
+      user: String(c.user || '').trim(),
+      pass: String(c.pass || ''),
+      dir: String(c.dir || '/Volumen').trim() || '/Volumen',
+    };
+  }
+  /* 书源单独成包：只含书源数组，方便在不同设备间只同步书源 */
+  const SRC_FILE = 'volumen-sources.json';
+
+  handle('jianguo:test', async (cfg) => {
+    const c = jgCfg(cfg);
+    if (!c.user || !c.pass) throw new Error('请先填写坚果云账号与应用密码');
+    const r = await webdav.test(c);
+    return { reachable: !!r.reachable, dav: !!r.dav, status: r.status, dir: c.dir, url: c.url };
+  });
+
+  handle('jianguo:list', async (cfg) => {
+    const c = jgCfg(cfg);
+    if (!c.user || !c.pass) throw new Error('请先填写坚果云账号与应用密码');
+    const all = await webdav.list(c);
+    /* 分类给渲染层：书源包 / 整包备份，其余不展示 */
+    return all.map((x) => Object.assign({}, x, {
+      kind: /^volumen-sources.*\.json$/i.test(x.name) ? 'sources' : 'backup',
+    }));
+  });
+
+  /* 上传书源：把当前库里的书源单独推到云端，覆盖同名文件 */
+  handle('jianguo:uploadSources', async (cfg) => {
+    const c = jgCfg(cfg);
+    if (!c.user || !c.pass) throw new Error('请先填写坚果云账号与应用密码');
+    const idx = store.loadIndex() || {};
+    const sources = Array.isArray(idx.sources) ? idx.sources : [];
+    await webdav.ensureDir(c, c.dir);
+    const body = Buffer.from(JSON.stringify({
+      app: 'Volumen', kind: 'sources', version: appVersion(),
+      exportedAt: Date.now(), count: sources.length, sources,
+    }, null, 2), 'utf8');
+    return webdav.upload(c, SRC_FILE, body);
+  });
+
+  /* 下载书源：拉回云端书源包，按 name+url 合并（不覆盖本地已有规则） */
+  handle('jianguo:downloadSources', async (cfg, name) => {
+    const c = jgCfg(cfg);
+    if (!c.user || !c.pass) throw new Error('请先填写坚果云账号与应用密码');
+    const file = String(name || SRC_FILE);
+    const buf = await webdav.download(c, file);
+    let parsed;
+    try { parsed = JSON.parse(buf.toString('utf8')); } catch (_) {
+      throw new Error('云端书源文件不是合法 JSON');
+    }
+    const list = Array.isArray(parsed) ? parsed : (parsed.sources || []);
+    if (!Array.isArray(list)) throw new Error('云端书源格式无法识别');
+    return { name: file, count: list.length, sources: list, bytes: buf.length };
+  });
+
+  /* 上传整包备份（书籍 / 设置 / 书源 / 封面等），并回写同步时间 */
+  handle('jianguo:uploadBackup', async (cfg) => {
+    const c = jgCfg(cfg);
+    if (!c.user || !c.pass) throw new Error('请先填写坚果云账号与应用密码');
+    await webdav.ensureDir(c, c.dir);
+    const bak = store.createBackupLocal('jianguo');
+    const up = await webdav.upload(c, bak.name, fs.readFileSync(bak.path));
+    return Object.assign({ local: bak }, up);
+  });
+
+  /* 下载整包并立即恢复到本地（恢复前主进程侧会自动留一份当前数据的副本） */
+  handle('jianguo:downloadBackup', async (cfg, name) => {
+    const c = jgCfg(cfg);
+    if (!c.user || !c.pass) throw new Error('请先填写坚果云账号与应用密码');
+    const file = String(name || '');
+    if (!/\.zip$/i.test(file)) throw new Error('只能下载 .zip 备份包');
+    const buf = await webdav.download(c, file);
+    const local = path.join(store.p('backups'), path.basename(file));
+    fs.mkdirSync(path.dirname(local), { recursive: true });
+    fs.writeFileSync(local, buf);
+    /* 恢复前先给当前数据留底，误操作还能救回来 */
+    const safety = store.createBackupLocal('before-restore');
+    const r = store.restoreBackup(local);
+    return { name: file, path: local, bytes: buf.length, restored: r.restored, skipped: r.skipped, safety };
+  });
+
+  handle('jianguo:remove', async (cfg, name) => {
+    const c = jgCfg(cfg);
+    if (!c.user || !c.pass) throw new Error('请先填写坚果云账号与应用密码');
+    return webdav.remove(c, String(name || ''));
+  });
+
+  /* 自动同步：设置里开了 auto 后，启动与退出各推一次 */
+  handle('jianguo:autoInfo', async () => {
+    const idx = store.loadIndex() || {};
+    const jg = (idx.settings && idx.settings.jianguo) || {};
+    return {
+      enabled: !!jg.auto,
+      configured: !!(jg.user && jg.pass),
+      lastSyncAt: Number(jg.lastSyncAt) || 0,
+      dir: jg.dir || '/Volumen',
+    };
+  });
 
   /* ================= v1.4.0 在线下载：写入指定目录 ================= */
   handle('net:saveToDir', async (payload) => {

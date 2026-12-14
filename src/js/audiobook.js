@@ -767,14 +767,29 @@
   }
 
   /* ---------- 工具 ---------- */
+  /**
+   * 时间格式化。
+   *
+   * v1.17.0（#1）：用户要求进度条两端是「00:00:00 到音频结尾时间」的固定形态。
+   *
+   * 原来只有超过 1 小时才带小时位（`1:23:45`），否则是 `12:34`。这会让
+   * 同一个位置的时间文本在两段音频之间来回变宽变窄，进度条上方的排版
+   * 跟着抖；而且小时位只补了 1 位，超过 10 小时又变宽。
+   *
+   * 现在统一成 `HH:MM:SS`，两端始终等宽，短音频也不会退化成 `12:34`。
+   */
   function fmt(sec) {
     if (!isFinite(sec) || sec < 0) sec = 0;
-    const s = Math.floor(sec % 60);
-    const m = Math.floor(sec / 60) % 60;
-    const h = Math.floor(sec / 3600);
+    const tot = Math.floor(sec);
+    const s = tot % 60;
+    const m = Math.floor(tot / 60) % 60;
+    const h = Math.floor(tot / 3600);
     const p = (n) => String(n).padStart(2, '0');
-    return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`;
+    return `${p(h)}:${p(m)}:${p(s)}`;
   }
+
+  /** 时长未知时用它占位，宽度与 fmt(0) 完全一致，避免排版跳动 */
+  const TIME_PLACEHOLDER = '00:00:00';
 
   function trackUrl(tr) {
     const rel = String((tr && tr.rel) || '').trim().replace(/\\/g, '/');
@@ -887,7 +902,12 @@
     const d = el.audio.duration;
     const c = el.audio.currentTime;
     if (el.cur) el.cur.textContent = fmt(c);
-    if (el.dur) el.dur.textContent = isFinite(d) ? fmt(d) : '--:--';
+    /*
+     * v1.17.0（#1）：时长没就绪时原来显示 `--:--`。
+     * 这既和 `00:00:00` 不等宽（排版会跳），也不符合「从头 0 到尾时长」
+     * 的形态。没就绪就当 0 显示，元数据一到 durationchange 会立刻刷新。
+     */
+    if (el.dur) el.dur.textContent = isFinite(d) && d > 0 ? fmt(d) : TIME_PLACEHOLDER;
     const ratio = isFinite(d) && d > 0 ? c / d : 0;
     if (el.seek && !state._seeking) {
       const r = ratio * 1000;

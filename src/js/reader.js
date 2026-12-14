@@ -231,9 +231,25 @@
      * v1.9.0：没有正文章节时不要静默 return。
      * 网络书籍在「还没下载正文」的形态下就是 chapters=0 —— 此时必须明确
      * 告诉用户去下载，而不是把一个空白阅读器留在屏幕上。
+     *
+     * v1.17.0（#2/#3）：现在「加入书架」允许目录为空（见 sources.js 的
+     * addShelfWithoutToc），所以这里会遇到更多「有条目、没章节」的书。
+     * 除了一句提示，还要给出**可点击的补目录动作** —— 光说「没有内容，
+     * 请先下载」对用户等于死胡同：他不知道下载入口在哪，也不知道是
+     * 目录没抽到还是正文没抓。
      */
     if (!S.state.chapters.length) {
-      return bail(t('reader.noContent', { name: b.title }));
+      const online = b.format === 'NET' && b.link;
+      if (!online) return bail(t('reader.noContent', { name: b.title }));
+      const why = b.tocErr ? `（${String(b.tocErr).slice(0, 80)}）` : '';
+      const ok = await UI.confirm(`${t('reader.noContent', { name: b.title })}${why}\n\n${t('src.refillHint')}`);
+      if (!ok) return bail('');
+      UI.toast(t('src.refilling'));
+      const rr = window.SRC && window.SRC.refillToc ? await window.SRC.refillToc(b.id) : { ok: false };
+      if (!rr.ok) return bail(t('msg.err', { msg: rr.error || '' }));
+      UI.toast(t('src.refillOk', { n: rr.chapters }));
+      /* 补齐后重新走一遍 open，这次就有章节了 */
+      return RD.open(b.id);
     }
     S.state.chapterIndex = clamp(b.lastChapter || 0, 0, Math.max(0, S.state.chapters.length - 1));
     renderToc();

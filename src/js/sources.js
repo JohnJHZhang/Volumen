@@ -249,6 +249,8 @@
     // 一级目录卡片上的启用数量
     const hubCnt = $('#hubSrcCount');
     if (hubCnt) hubCnt.textContent = arr.filter((s) => s.enabled !== false).length;
+    /* v1.17.0（#4b）：坚果云卡片的 chip 跟着设置走，书源变化时顺手同步一次 */
+    if (window.TOOLS && TOOLS.syncJgChip) TOOLS.syncJgChip();
     const cntSrc = $('#cntSrc');
     if (cntSrc) cntSrc.textContent = arr.length;
 
@@ -1641,37 +1643,73 @@
   }
   SRC._tocProblem = tocProblem;
 
+  /**
+   * 加入书架 / 落盘。
+   *
+   * v1.17.0（#2/#3）重写核心策略。
+   *
+   * 用户报的两个 bug 是同一根因的两个侧面：
+   *   #2「搜索小说时必须搜索拉取目录」—— 搜索本身不拉目录，是「加入书架」在拉；
+   *   #3「搜索后无法加入书架」—— 因为拉目录失败就把整个入架流程中止了。
+   *
+   * 目录抓取是整个书源链路里最脆弱的一环（站点改版、反爬、目录页分离、
+   * 需要登录），把它设成入架的前置条件，等于让一本书能否进书架取决于
+   * 站点最不稳定的那个页面。这没有道理：用户点「加入书架」要的是**把书收进来**，
+   * 不是「立刻把全本抓完」。
+   *
+   * 现在拆成「先入架，后补正文」：
+   *   1) 目录拿得到 → 直接抓正文（原行为，一次到位）；
+   *   2) 目录拿不到 → **仍然入架**，只是 chapters=0、正文待缓存，
+   *      并在详情页给「补目录」入口。用户随时可以在书架看到这本书。
+   *   3) opts.toDir（只落盘）仍要求有目录 —— 没有章节就没东西可落。
+   */
   async function download(book, btn, chaptersPre, opts) {
     opts = opts || {};
     const src = findSource(book) || {};   /* v1.15.0（#1）：防重名错配 */
-    const old = btn.textContent;
-    btn.disabled = true;
-    btn.innerHTML = `<span class="spinner"></span>`;
+    const old = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner"></span>`;
+    }
+    const restore = () => { if (btn) { btn.disabled = false; btn.textContent = old; } };
+
+    /* 书源被删了就没法抓任何东西，这时只登记条目就是自欺欺人 */
+    if (!src || !src.name) {
+      restore();
+      UI.toast(t('src.tocNoSource'), 'err');
+      return;
+    }
 
     let chapters = chaptersPre;
-    if (!chapters) {
+    let detail = null;
+    let tocErr = '';
+    let toc = { ok: true, data: chapters || [] };
+    if (!chapters || !chapters.length) {
       /*
-       * v1.16.0（#3）：下载走合并入口，让它自己按 tocUrl 找到真正的目录页。
-       * 传 book.link 直接打 sourceToc 是上一个版本的老写法，
-       * 目录页分离的站点会在这里静默拿到 0 章。
+       * v1.16.0（#3）：走合并入口，让它自己按 tocUrl 找到真正的目录页。
+       * v1.17.0：**失败不再中止**，只是记下原因，继续走「先入架」。
        */
       const r = await window.folio.sourceDetailToc(src, book.link);
-      const toc = {
+      detail = (r && r.ok && r.data && r.data.detail) || null;
+      toc = {
         ok: !!(r && r.ok),
         data: (r && r.ok && r.data && r.data.chapters) || [],
-        error: (r && r.ok && r.data && r.data.tocErr) || (r && r.error) || '',
+        error: (r && r.ok && r.data && r.data.tocErr) || (r && !r.ok && r.error) || '',
       };
-      if (!toc.ok || !toc.data.length) {
-        btn.disabled = false; btn.textContent = old;
-        /*
-         * v1.15.0（#1）：这里原来不管三七二十一报「检测失败」，把三种完全
-         * 不同的原因（书源没了 / 请求报错 / 规则抽不到节点）混成一句话。
-         * 现在分开说，用户才知道下一步该干什么。
-         */
-        UI.toast(tocProblem(!src.name, toc.ok ? '' : (toc.error || ''), ''), 'err');
+      tocErr = toc.error;
+      chapters = toc.data;
+    }
+
+    /* 目录为空：先入架（只在落盘模式下拒绝——没有章节就无从落盘） */
+    if (!chapters.length) {
+      if (opts.toDir) {
+        restore();
+        UI.toast(tocProblem(false, toc.ok ? '' : tocErr, ''), 'err');
         return;
       }
-      chapters = toc.data;
+      await addShelfWithoutToc(book, src, detail, tocErr);
+      restore();
+      return;
     }
 
     UI.job(t('src.downloading', { done: 0, total: chapters.length }), 0);
@@ -1683,8 +1721,7 @@
     const r = await window.folio.downloadBook({ source: src, book, chapters, concurrency });
     unsub();
     UI.jobEnd();
-    btn.disabled = false;
-    btn.textContent = old;
+    restore();
 
     if (!r.ok) { UI.toast(t('msg.err', { msg: r.error }), 'err'); return; }
 
@@ -1711,6 +1748,70 @@
      */
     try { renderOnline(); } catch (_) {}
   }
+
+  /**
+   * 目录抓不到时的入架路径（v1.17.0 #2/#3）。
+   *
+   * 只登记元数据，正文留空。随后：
+   *   · 详情页显示「目录待补齐」+「补目录」按钮；
+   *   · 阅读器打开时会给明确提示并提供重试（见 reader.js 的 noContent 分支）。
+   *
+   * 为什么要给「补目录」而不是静默留白：用户看到书进了书架，点开却是空的，
+   * 会以为「加了个假书」。明确告诉他缺什么、并且一键能重试，才是可用的状态。
+   */
+  async function addShelfWithoutToc(book, src, detail, tocErr) {
+    const r = await window.folio.addToShelf({ source: src, book, chapters: [], detail });
+    if (!r || !r.ok) {
+      UI.toast(t('msg.err', { msg: (r && r.error) || '' }), 'err');
+      return null;
+    }
+    const nb = r.data && r.data.book;
+    if (!nb) return null;
+    /* 把失败原因挂到条目上，详情页据此解释「为什么目录是空的」 */
+    nb.tocErr = tocErr || '';
+    S.upsertBook(nb);
+    App.refreshCounts();
+    try { window.LIB.render(); } catch (_) {}
+    /*
+     * 文案要明确「已经进书架了」，否则用户会以为又失败了。
+     * 用 warn 色而不是 err 色 —— 这不是失败，是一件带后续动作的成功。
+     */
+    UI.toast(t('src.addedNoToc', { name: nb.title }), 'warn');
+    try { renderOnline(); } catch (_) {}
+    return nb;
+  }
+  SRC.addShelfWithoutToc = addShelfWithoutToc;
+
+  /**
+   * 补目录（v1.17.0 #2/#3）：对已经入架但没有目录的书重新抓一次目录。
+   * 成功后把章节表写进条目，用户就能正常点开读了。
+   */
+  async function refillToc(bookId) {
+    const b = S.findBook(bookId);
+    if (!b) return { ok: false, error: 'not found' };
+    const book = { link: b.link, sourceName: b.sourceName, sourceUrl: b.sourceUrl, name: b.title };
+    const src = findSource(book);
+    if (!src) return { ok: false, error: t('src.tocNoSource') };
+    const r = await window.folio.sourceDetailToc(src, b.link);
+    const chapters = (r && r.ok && r.data && r.data.chapters) || [];
+    const err = (r && r.ok && r.data && r.data.tocErr) || (r && !r.ok && r.error) || '';
+    if (!chapters.length) return { ok: false, error: err || t('src.tocEmpty') };
+    b.chapters = chapters.length;
+    b.tocErr = '';
+    S.upsertBook(b);
+    /* 章节表落到正文文件里，阅读器才能按章节读 */
+    try {
+      await window.folio.downloadBook({
+        source: src,
+        book,
+        chapters,
+        concurrency: dlCfg().concurrency || 4,
+      });
+    } catch (_) { /* 正文抓取失败不影响目录已补齐 */ }
+    try { window.LIB.render(); } catch (_) {}
+    return { ok: true, chapters: chapters.length };
+  }
+  SRC.refillToc = refillToc;
 
   window.SRC = SRC;
 })();

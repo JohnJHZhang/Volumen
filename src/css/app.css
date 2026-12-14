@@ -1027,6 +1027,31 @@ html[data-theme="dark"] .chip.warn { color: #e0b354; }
 .meta-row .v.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 10.5px; color: var(--text-2); }
 .meta-row .v.dim { color: var(--text-3); }
 
+/*
+ * v1.17.0（#5）：来源书源做成可点按钮。
+ * 视觉上要「像文本一样安静、但明显可以点」：无边框、跟随正文色，
+ * hover 才浮出底色与强调色 —— 详情页信息行本来就密，加个实心按钮会喧宾夺主。
+ */
+.src-switch {
+  display: inline-flex; align-items: center; gap: 5px;
+  max-width: 100%;
+  padding: 1px 6px 1px 5px; margin: -1px 0 -1px -5px;
+  border: 0; border-radius: 6px;
+  background: none; color: var(--text);
+  font: inherit; font-size: 12px; line-height: 1.5;
+  cursor: pointer; text-align: left;
+  transition: background .14s, color .14s;
+}
+.src-switch:hover { background: var(--accent-soft); color: var(--accent); }
+.src-switch:active { transform: scale(.985); }
+.src-switch:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
+.src-switch .ss-ico {
+  display: grid; place-items: center;
+  width: 13px; height: 13px; flex: 0 0 auto;
+  opacity: .5; font-size: 11px; line-height: 1;
+}
+.src-switch:hover .ss-ico { opacity: 1; }
+
 .d-intro {
   font-size: 12px; line-height: 1.62; color: var(--text-2);
   max-height: 150px; overflow-y: auto; white-space: pre-wrap;
@@ -2554,25 +2579,52 @@ input[type="range"]::-webkit-slider-thumb {
 .ab-more-btn:hover { color: var(--text); background: var(--bg-sunken); }
 
 /* ---- 进度条 ---- */
-.ab-progress { display: flex; flex-direction: column; gap: 6px; }
-.ab-seek {
+/*
+ * v1.17.0（#1）：进度条只占一小截的根因是 CSS 权重。
+ *
+ * 文件前面有一条全局规则 `input[type="range"] { width: 108px }`，
+ * 权重是 (0,1,1)（一个属性选择器 + 一个标签）；而这里原来写的是
+ * `.ab-seek { width: 100% }`，权重只有 (0,1,0)。**属性选择器压过类选择器**，
+ * 于是播放器的进度条被那条 108px 的"音量滑杆默认值"覆盖，
+ * 既不到头也到不了尾，用户看到的就是"进度条长度显示异常"。
+ *
+ * 改成 `input.ab-seek`（0,2,1：标签 + 类 + 属性）显式压过全局规则。
+ * 同时把轨道拆成 ::-webkit-slider-runnable-track 来画 —— 全局规则给轨道
+ * 定了 3px 灰底，滑块有 -5.5px 的上边距补偿，两者混用会让滑块和轨道错位；
+ * 现在轨道自己撑满 100%，滑块垂直居中，两头都能顶到底。
+ */
+input.ab-seek {
   -webkit-appearance: none; appearance: none;
-  width: 100%; height: 5px; border-radius: 3px;
-  background: linear-gradient(to right, var(--accent) var(--p, 0%), var(--bg-sunken) var(--p, 0%));
+  display: block;
+  width: 100%; min-width: 0; flex: 1 1 auto;
+  height: 18px;                 /* 留出滑块高度，避免被裁切 */
+  margin: 0; padding: 0;
+  background: none;             /* 底色交给轨道画 */
   outline: none; cursor: pointer;
 }
-[data-theme="dark"] .ab-seek {
-  background: linear-gradient(to right, var(--accent) var(--p, 0%), rgba(255,255,255,.14) var(--p, 0%));
+input.ab-seek::-webkit-slider-runnable-track {
+  height: 5px; border-radius: 3px;
+  background: linear-gradient(to right,
+    var(--accent) var(--p, 0%),
+    var(--bg-sunken) var(--p, 0%));
 }
-.ab-seek::-webkit-slider-thumb {
+[data-theme="dark"] input.ab-seek::-webkit-slider-runnable-track {
+  background: linear-gradient(to right,
+    var(--accent) var(--p, 0%),
+    rgba(255,255,255,.14) var(--p, 0%));
+}
+input.ab-seek::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
   width: 14px; height: 14px; border-radius: 50%;
   background: #fff; border: 2.5px solid var(--accent);
   box-shadow: 0 1px 5px rgba(0,0,0,.25);
   cursor: pointer;
+  /* 轨道 5px、滑块 14px ⇒ 上移 (14-5)/2 = 4.5px 才能垂直居中 */
+  margin-top: -4.5px;
   transition: transform .12s;
 }
-.ab-seek:hover::-webkit-slider-thumb { transform: scale(1.12); }
+input.ab-seek:hover::-webkit-slider-thumb { transform: scale(1.12); }
+input.ab-seek:disabled { opacity: .45; cursor: default; }
 .ab-times {
   display: flex; justify-content: space-between;
   font-size: 10.5px; color: var(--text-3);
@@ -2767,6 +2819,27 @@ input[type="range"]::-webkit-slider-thumb {
   gap: 18px 16px;
 }
 .pv-card { cursor: pointer; }
+
+/*
+ * v1.17.0（#6）：隐私空间的选中态。
+ *
+ * 其余四种视图（网格 / 列表 / 紧凑 / 表格）都有 .picked 规则，
+ * 唯独隐私空间的 .pv-card 没有 —— 全选在隐私空间点下去会「毫无反馈」。
+ * 这里补上，并复用同一个 --accent，保证五个模块观感一致。
+ */
+.pv-card.picked .pv-cover {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pv-card.picked .pv-nm { color: var(--accent); }
+.pv-card.picked { position: relative; }
+.pv-card.picked::after {
+  content: '';
+  position: absolute; top: 6px; right: 6px;
+  width: 18px; height: 18px; border-radius: 50%;
+  background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E") center/12px no-repeat;
+  box-shadow: 0 1px 4px rgba(0,0,0,.28);
+}
 .pv-cover {
   position: relative;
   width: 100%; aspect-ratio: 2 / 3;
@@ -3716,3 +3789,198 @@ body.col-resizing * { cursor: col-resize !important; }
 }
 [data-theme="dark"] .mk-hint { background: rgba(255,255,255,.03); }
 .mk-hint b { color: var(--text-2); font-weight: 620; margin-right: 4px; }
+
+/* ============================================================
+   v1.17.0（#6）：浮动选择条 —— 五个列表共用
+   全选按钮加进来后按钮从 3 个变 4 个，窄窗口下会超出视口，
+   这里限制最大宽度并允许横向挤压，避免右侧「关闭」被挤出屏幕外。
+   ============================================================ */
+#selBar {
+  max-width: calc(100vw - 48px);
+  flex-wrap: nowrap;
+}
+#selBar .btn span { white-space: nowrap; }
+/* 极窄窗口（侧栏展开 + 详情面板开启）下只留图标，文字让位给按钮 */
+@media (max-width: 720px) {
+  #selBar .btn.sm span { display: none; }
+  #selBar { padding: 8px 10px; gap: 6px; }
+}
+
+/* ============================================================
+   v1.17.0（#4）：网页搜书（搜索页的第二种模式）
+   ============================================================ */
+
+/* 搜索框左侧的「书源 / 网页」下拉 */
+.search .smode {
+  flex: 0 0 auto;
+  height: 26px; padding: 0 3px 0 7px;
+  margin-right: -2px;
+  font-size: 12px; font-weight: 560; font-family: inherit;
+  color: var(--text-2);
+  background: rgba(128,128,138,.10);
+  border: 1px solid transparent; border-radius: 7px;
+  cursor: default; appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 10px) 11px, calc(100% - 6px) 11px;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  padding-right: 18px;
+}
+.search .smode:hover { border-color: var(--line-strong); color: var(--text); }
+.search .smode:focus { outline: none; border-color: var(--accent-ring); box-shadow: 0 0 0 3px var(--accent-soft); }
+[data-theme="dark"] .search .smode { background-color: rgba(255,255,255,.07); }
+
+/* 网页模式专用工具条 */
+.web-search-bar {
+  display: flex; align-items: center; gap: 9px;
+  margin-top: 9px; flex-wrap: wrap;
+}
+.web-search-bar.hide { display: none; }
+.web-search-bar .ws-hint {
+  font-size: 11px; line-height: 1.6; color: var(--text-3);
+  flex: 1 1 auto; min-width: 0;
+}
+
+/* 网页搜书结果区（与「来自书源的结果」并列，互斥显示） */
+.web-src {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.web-src.hide { display: none; }
+.web-src .ws-head {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 8px;
+}
+.web-src .ws-t {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; font-weight: 660;
+  text-transform: uppercase; letter-spacing: .06em;
+  color: var(--text-3);
+}
+.web-src .ws-t svg { width: 12.5px; height: 12.5px; }
+.web-src .ws-sub {
+  font-size: 11.5px; line-height: 1.65; color: var(--text-3);
+  margin-bottom: 10px;
+}
+.web-src .ws-sub:empty { display: none; }
+
+.ws-loading {
+  display: flex; align-items: center; gap: 9px;
+  padding: 26px 4px;
+  font-size: 12.5px; color: var(--text-3);
+}
+
+/* 站点入口列表（搜索引擎结果页 → 一堆可点的站） */
+.ws-list { display: flex; flex-direction: column; gap: 6px; }
+.ws-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg-elevated);
+  cursor: pointer;
+  transition: border-color .14s, background .14s;
+}
+.ws-row:hover { border-color: var(--line-strong); background: var(--accent-soft); }
+.ws-row-main { flex: 1 1 auto; min-width: 0; }
+.ws-row-t {
+  font-size: 12.5px; font-weight: 560; line-height: 1.45;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-row-s {
+  font-size: 10.5px; color: var(--text-3); margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 识别结果卡片 */
+.ws-card {
+  padding: 14px 15px;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg-elevated);
+}
+.ws-card.ok { border-color: var(--accent-ring); background: var(--accent-soft); }
+.ws-card.bad { border-color: var(--line-strong); }
+.ws-card-t { font-size: 13.5px; font-weight: 640; line-height: 1.45; }
+.ws-card-s { font-size: 11.5px; line-height: 1.65; color: var(--text-3); margin-top: 4px; }
+.ws-card-a { display: flex; gap: 8px; margin-top: 11px; flex-wrap: wrap; }
+.ws-toc {
+  margin: 9px 0 0; padding: 0 0 0 18px;
+  font-size: 11.5px; line-height: 1.85; color: var(--text-2);
+  max-height: 150px; overflow: auto;
+}
+.ws-src {
+  margin-top: 10px;
+  font-size: 10.5px; color: var(--text-3);
+  word-break: break-all; overflow-wrap: anywhere;
+}
+
+/* ============================================================
+   v1.17.0（#4b）坚果云云同步
+   ------------------------------------------------------------
+   放在功能管理里的独立二级菜单。表单三列一行，宽度不够自动折行；
+   云端文件列表复用设置页 .bak-row 的结构，这里只补自己的容器。
+   ============================================================ */
+.jg-lead {
+  font-size: 12px; line-height: 1.7;
+  color: var(--text-3);
+  margin: 0 0 14px;
+  max-width: 720px;
+}
+.jg-form {
+  display: flex; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.jg-form .sf-item {
+  flex-direction: column; align-items: stretch;
+  gap: 5px;
+  flex: 1 1 220px; min-width: 0;
+}
+.jg-form .sf-lbl {
+  font-size: 10.5px; font-weight: 640;
+  letter-spacing: .05em; text-transform: uppercase;
+  color: var(--text-3);
+}
+.jg-form .text { width: 100%; }
+.jg-form .sf-hint {
+  font-size: 10.5px; color: var(--text-3);
+  line-height: 1.4;
+}
+.jg-state {
+  font-size: 11.5px; color: var(--text-3);
+  min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+  max-width: 46vw;
+}
+.jg-ops {
+  display: flex; flex-direction: column; gap: 8px;
+  margin: 14px 0;
+}
+.jg-op {
+  display: flex; align-items: center; gap: 12px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+[data-theme="dark"] .jg-op { background: rgba(255,255,255,.035); }
+.jg-op-main { flex: 1 1 260px; min-width: 0; }
+.jg-op-t { font-size: 12.5px; font-weight: 620; }
+.jg-op-d { font-size: 11px; color: var(--text-3); margin-top: 2px; line-height: 1.5; }
+.jg-op-a { display: flex; gap: 7px; flex-wrap: wrap; }
+.jg-remote-head {
+  display: flex; align-items: center; gap: 8px;
+  margin: 4px 0 6px;
+}
+.jg-remote-t {
+  font-size: 10.5px; font-weight: 640;
+  letter-spacing: .05em; text-transform: uppercase;
+  color: var(--text-3);
+}
+.jg-remote { display: flex; flex-direction: column; }
+@media (max-width: 720px) {
+  .jg-state { max-width: 100%; white-space: normal; }
+  .jg-op-a { width: 100%; }
+  .jg-op-a .btn { flex: 1 1 auto; }
+}

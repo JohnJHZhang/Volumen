@@ -69,6 +69,8 @@ contextBridge.exposeInMainWorld('folio', {
   probeSource: (s) => invoke('source:probe', s),
   loginSource: (s, cred) => invoke('source:login', s, cred),
   downloadBook: (payload) => invoke('net:downloadBook', payload),
+  /* v1.17.0（#2/#3）：只登记条目，不抓正文 —— 目录失败也能先进书架 */
+  addToShelf: (payload) => invoke('net:addToShelf', payload),
 
   // v1.7.0：多源并发搜索 / 批量校验 / 换源取正文
   searchMany: (sources, kw, opts) => invoke('source:searchMany', sources, kw, opts),
@@ -91,6 +93,10 @@ contextBridge.exposeInMainWorld('folio', {
   makerImport: (payload) => invoke('maker:import', payload),
   makerExport: (payload) => invoke('maker:export', payload),
   onMakerStep: (cb) => on('maker:step', cb),
+
+  /* v1.17.0（#4）：网页搜书 —— 抓页面 + 本机识别 */
+  webFetch: (url, opts) => invoke('web:fetch', url, opts),
+  webMakeSource: (payload) => invoke('web:makeSource', payload),
 
   // 壁纸
   importWallpaper: (p) => invoke('wallpaper:import', p),  readWallpaper: (p) => invoke('wallpaper:read', p),
@@ -125,6 +131,20 @@ contextBridge.exposeInMainWorld('folio', {
   webdavUpload: (cfg) => invoke('webdav:upload', cfg),
   webdavDownload: (cfg, name) => invoke('webdav:download', cfg, name),
   webdavRemove: (cfg, name) => invoke('webdav:remove', cfg, name),
+
+  /*
+   * v1.17.0（#4b）坚果云云同步：功能管理里的独立二级菜单。
+   * 与上面那组通用 WebDAV 的区别是「地址不用填」——坚果云固定走
+   * dav.jianguoyun.com/dav，这里只收账号 + 应用密码。
+   */
+  jianguoTest: (cfg) => invoke('jianguo:test', cfg),
+  jianguoList: (cfg) => invoke('jianguo:list', cfg),
+  jianguoUploadSources: (cfg) => invoke('jianguo:uploadSources', cfg),
+  jianguoDownloadSources: (cfg, name) => invoke('jianguo:downloadSources', cfg, name),
+  jianguoUploadBackup: (cfg) => invoke('jianguo:uploadBackup', cfg),
+  jianguoDownloadBackup: (cfg, name) => invoke('jianguo:downloadBackup', cfg, name),
+  jianguoRemove: (cfg, name) => invoke('jianguo:remove', cfg, name),
+  jianguoAutoInfo: () => invoke('jianguo:autoInfo'),
 
   // v1.4.0：第三方平台导入
   platformList: () => invoke('platform:list'),

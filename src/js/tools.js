@@ -20,16 +20,16 @@
    * 各面板的标题 / 描述统一由二级页头（#srcSubTitle / #srcSubDesc）渲染，
    * 面板内部不再重复写一遍，避免「顶栏标题 + 页头标题 + 卡片标题」三重重复。
    */
-  const PANELS = ['zlib', 'platform', 'new', 'export', 'bookmark', 'convert', 'cleanup', 'maker'];
+  const PANELS = ['zlib', 'platform', 'new', 'export', 'bookmark', 'convert', 'cleanup', 'maker', 'jianguo'];
   const CARD_OF = {
     zlib: 'hubZlib', platform: 'hubPlatform', new: 'hubNew',
     export: 'hubExportSources', bookmark: 'hubBookmarks', convert: 'hubConvert',
-    cleanup: 'hubCleanup', maker: 'hubMaker',
+    cleanup: 'hubCleanup', maker: 'hubMaker', jianguo: 'hubJianguo',
   };
   const PANEL_SEL = {
     zlib: '#srcPanelZlib', platform: '#srcPanelImport', new: '#srcPanelNew',
     export: '#srcPanelExport', bookmark: '#srcPanelBookmark', convert: '#srcPanelConvert',
-    cleanup: '#srcPanelCleanup', maker: '#srcPanelMaker',
+    cleanup: '#srcPanelCleanup', maker: '#srcPanelMaker', jianguo: '#srcPanelJianguo',
   };
   /** 每个模块在二级页上要显示的标题与描述（用 i18n key） */
   const META = {
@@ -41,6 +41,7 @@
     convert: { title: 'src.convert.title', desc: 'src.convert.desc' },
     cleanup: { title: 'src.cleanup.title', desc: 'src.cleanup.desc', meta: 'src.cleanup.meta' },
     maker: { title: 'src.maker.title', desc: 'src.maker.desc', meta: 'src.maker.meta' },
+    jianguo: { title: 'src.jg.title', desc: 'src.jg.desc' },
   };
 
   function panelEl(name) {
@@ -99,6 +100,7 @@
     if (sub === 'convert') renderConvert();
     if (sub === 'cleanup') renderCleanup();
     if (sub === 'maker') renderMaker();
+    if (sub === 'jianguo') renderJianguo();
     /* v1.9.0（#6）：导入面板进入时清空上次的残留子面板 */
     if (sub === 'new') {
       ['#srcPanelPreview', '#srcPanelUrl', '#srcPanelPaste'].forEach((s) => {
@@ -659,6 +661,244 @@
     else UI.toast(t('msg.err', { msg: w.error }), 'err');
   }
 
+  /* ================= v1.17.0（#4b）坚果云云同步 =================
+   *
+   * 参考 MoRead 的「坚果云云同步」，但按用户要求做成功能管理下的独立二级菜单。
+   *
+   * 地址不让用户填：坚果云只支持 dav.jianguoyun.com/dav 一个端点，
+   * 让用户自己拼只会填错；真正需要填的是账号 + **应用密码**（不是登录密码）。
+   */
+  function jgCfg() {
+    const st = S.state.settings;
+    if (!st.jianguo || typeof st.jianguo !== 'object') {
+      st.jianguo = { user: '', pass: '', dir: '/Volumen', auto: false, lastSyncAt: 0 };
+    }
+    return st.jianguo;
+  }
+
+  function jgState(msg, kind) {
+    const n = $('#jgState');
+    if (!n) return;
+    n.textContent = msg || '—';
+    n.style.color = kind === 'err' ? 'var(--danger, #d93025)'
+      : (kind === 'ok' ? 'var(--accent)' : '');
+  }
+
+  /** 表单 → 设置（不落盘，落盘由 save 按钮统一做） */
+  function jgReadForm() {
+    const c = jgCfg();
+    const u = $('#jgUser'); const p = $('#jgPass'); const d = $('#jgDir');
+    if (u) c.user = u.value.trim();
+    if (p) c.pass = p.value;
+    if (d) c.dir = d.value.trim() || '/Volumen';
+    return c;
+  }
+
+  /** 整库卡片右上角的 chip：未配置 / 已配置 / 上次同步时间 */
+  function syncJgChip() {
+    const chip = $('#hubJgState');
+    if (!chip) return;
+    const c = jgCfg();
+    if (!c.user || !c.pass) { chip.textContent = t('src.jg.chipOff'); return; }
+    chip.textContent = c.auto ? t('src.jg.chipAuto') : t('src.jg.chipOn');
+  }
+
+  function renderJianguo() {
+    const c = jgCfg();
+    const u = $('#jgUser'); const p = $('#jgPass'); const d = $('#jgDir'); const a = $('#jgAuto');
+    if (u) u.value = c.user || '';
+    if (p) p.value = c.pass || '';
+    if (d) d.value = c.dir || '/Volumen';
+    if (a) a.classList.toggle('on', !!c.auto);
+    if (c.lastSyncAt) {
+      jgState(t('src.jg.lastSync', { time: new Date(c.lastSyncAt).toLocaleString() }), 'ok');
+    } else if (!c.user || !c.pass) {
+      jgState(t('src.jg.chipOff'));
+    } else {
+      jgState(t('src.jg.configured'), 'ok');
+    }
+    syncJgChip();
+    /* 没配置完就不去打扰服务器 */
+    const box = $('#jgRemote');
+    if (box && (!c.user || !c.pass)) {
+      box.innerHTML = `<div class="bak-empty">${esc(t('src.jg.needConfig'))}</div>`;
+    }
+  }
+  TOOLS.renderJianguo = renderJianguo;
+  TOOLS.syncJgChip = syncJgChip;
+  /* 供诊断脚本直接驱动合并流程，不参与业务逻辑 */
+  TOOLS._jgMergeSources = null;
+
+  function jgEnsure() {
+    const c = jgReadForm();
+    S.saveSettings();
+    if (!c.user || !c.pass) {
+      UI.toast(t('src.jg.needConfig'), 'err');
+      return null;
+    }
+    return c;
+  }
+
+  /** 拉云端文件列表 */
+  async function jgRefreshRemote() {
+    const c = jgReadForm();
+    if (!c.user || !c.pass) {
+      jgState(t('src.jg.needConfig'), 'err');
+      return;
+    }
+    const box = $('#jgRemote');
+    if (box) box.innerHTML = `<div class="bak-empty"><span class="spinner"></span></div>`;
+    const r = await window.folio.jianguoList(c);
+    if (!r || !r.ok) {
+      const msg = (r && r.error) || '';
+      if (box) box.innerHTML = `<div class="bak-empty">${esc(msg || '—')}</div>`;
+      jgState(t('src.jg.fail', { msg }), 'err');
+      return;
+    }
+    const list = r.data || [];
+    const cnt = $('#jgRemoteCount');
+    if (cnt) cnt.textContent = list.length;
+    jgState(t('src.jg.ok'), 'ok');
+    if (!list.length) {
+      if (box) box.innerHTML = `<div class="bak-empty">${esc(t('src.jg.remoteEmpty'))}</div>`;
+      return;
+    }
+    if (!box) return;
+    box.innerHTML = list.map((f) => {
+      const isSrc = f.kind === 'sources';
+      return `<div class="bak-row" data-name="${esc(f.name)}" data-kind="${esc(f.kind)}">
+        <div class="bi">${isSrc ? ICON.globe : ICON.folder}</div>
+        <div class="bm">
+          <div class="bn">${esc(f.name)}</div>
+          <div class="bs">${esc(U.fmtBytes(f.bytes))} · ${esc(f.modified || '')}</div>
+        </div>
+        <span class="chip">${esc(t(isSrc ? 'src.jg.kindSources' : 'src.jg.kindBackup'))}</span>
+        <button class="btn ghost sm" data-jgpull="1">${esc(t('src.jg.pull'))}</button>
+        <button class="icon-btn" data-jgrm="1" title="${esc(t('src.delete'))}">${ICON.trash}</button>
+      </div>`;
+    }).join('');
+
+    $$('#jgRemote [data-jgpull]').forEach((n) => n.addEventListener('click', async (e) => {
+      const row = e.target.closest('.bak-row');
+      const name = row.dataset.name;
+      const kind = row.dataset.kind;
+      if (kind === 'backup') {
+        const ok = await UI.confirm(t('src.jg.pullBackupConfirm', { name }));
+        if (!ok) return;
+        UI.toast(t('src.jg.pulling'));
+        const rr = await window.folio.jianguoDownloadBackup(jgReadForm(), name);
+        if (!rr || !rr.ok) { UI.toast(t('msg.err', { msg: (rr && rr.error) || '' }), 'err'); return; }
+        UI.toast(t('src.jg.pulled', { n: (rr.data && rr.data.restored) || 0 }));
+        /* 整库被换掉了，索引要重新读一遍，否则界面上还是旧数据 */
+        await S.load();
+        try { SRC.render(); } catch (_) {}
+        try { LIB.render(); } catch (_) {}
+        try { App.refreshCounts(); } catch (_) {}
+        try { App.renderShelves(); } catch (_) {}
+        renderJianguo();
+        return;
+      }
+      await jgMergeSources(name);
+    }));
+
+    $$('#jgRemote [data-jgrm]').forEach((n) => n.addEventListener('click', async (e) => {
+      const name = e.target.closest('.bak-row').dataset.name;
+      const ok = await UI.confirm(t('src.jg.removeConfirm', { name }));
+      if (!ok) return;
+      const rr = await window.folio.jianguoRemove(jgReadForm(), name);
+      if (!rr || !rr.ok) { UI.toast(t('msg.err', { msg: (rr && rr.error) || '' }), 'err'); return; }
+      jgRefreshRemote();
+    }));
+  }
+
+  /**
+   * 下载书源并合并。
+   * 按 name+url 判重（与 sources.js 的导入判重键一致），
+   * 已存在的**不覆盖** —— 本地可能手动改过规则，覆盖会把修好的选择器冲掉。
+   */
+  async function jgMergeSources(name, cfgOverride) {
+    /* 从界面点进来时读表单；诊断脚本可以直接传 cfg，绕开 DOM */
+    const c = cfgOverride || jgReadForm();
+    if (!c.user || !c.pass) { UI.toast(t('src.jg.needConfig'), 'err'); return; }
+    const r = await window.folio.jianguoDownloadSources(c, name);
+    if (!r || !r.ok) { UI.toast(t('msg.err', { msg: (r && r.error) || '' }), 'err'); return; }
+    const incoming = (r.data && r.data.sources) || [];
+    if (!incoming.length) { UI.toast(t('src.jg.srcEmpty'), 'warn'); return; }
+
+    if (!S.state.index.sources) S.state.index.sources = [];
+    const byKey = new Map(S.state.index.sources.map((s) => [s.name + '|' + s.url, s]));
+    let added = 0; let dup = 0;
+    for (const s of incoming) {
+      if (!s || !s.name || !s.url) continue;
+      const key = s.name + '|' + s.url;
+      if (byKey.has(key)) { dup++; continue; }
+      const row = Object.assign({}, s, {
+        id: s.id || ('src-jg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
+        addedAt: s.addedAt || Date.now(),
+      });
+      S.state.index.sources.push(row);
+      byKey.set(key, row);
+      added++;
+    }
+    S.saveNow();
+    if (added && SRC.clearOnlineCache) SRC.clearOnlineCache();
+    try { SRC.render(); } catch (_) {}
+    try { App.refreshCounts(); } catch (_) {}
+    if (added) UI.toast(t('src.jg.merged', { n: added, dup }));
+    else UI.toast(t('src.jg.allDup', { n: dup }), 'warn');
+    renderJianguo();
+  }
+
+  TOOLS._jgMergeSources = jgMergeSources;
+
+  async function jgPushSources() {
+    const c = jgEnsure();
+    if (!c) return;
+    const sources = S.state.index.sources || [];
+    if (!sources.length) { UI.toast(t('src.jg.noLocal'), 'err'); return; }
+    UI.toast(t('src.jg.uploading'));
+    const r = await window.folio.jianguoUploadSources(c);
+    if (!r || !r.ok) { UI.toast(t('msg.err', { msg: (r && r.error) || '' }), 'err'); return; }
+    c.lastSyncAt = Date.now();
+    S.saveSettings();
+    UI.toast(t('src.jg.pushed', { n: sources.length }));
+    jgRefreshRemote();
+  }
+
+  async function jgPushBackup() {
+    const c = jgEnsure();
+    if (!c) return;
+    UI.toast(t('src.jg.uploading'));
+    jgState(t('src.jg.uploading'));
+    const r = await window.folio.jianguoUploadBackup(c);
+    if (!r || !r.ok) {
+      UI.toast(t('msg.err', { msg: (r && r.error) || '' }), 'err');
+      jgState(t('src.jg.fail', { msg: (r && r.error) || '' }), 'err');
+      return;
+    }
+    c.lastSyncAt = Date.now();
+    S.saveSettings();
+    UI.toast(t('src.jg.bakPushed', { name: (r.data && r.data.name) || '' }));
+    jgState(t('src.jg.lastSync', { time: new Date(c.lastSyncAt).toLocaleString() }), 'ok');
+    syncJgChip();
+    jgRefreshRemote();
+  }
+
+  async function jgTest() {
+    if (!jgEnsure()) return;
+    jgState(t('src.jg.testing'));
+    const r = await window.folio.jianguoTest(jgReadForm());
+    if (!r || !r.ok) {
+      const msg = (r && r.error) || '';
+      jgState(t('src.jg.fail', { msg }), 'err');
+      UI.toast(t('msg.err', { msg }), 'err');
+      return;
+    }
+    jgState(t('src.jg.testOk', { dir: (r.data && r.data.dir) || '' }), 'ok');
+    UI.toast(t('src.jg.testOk', { dir: (r.data && r.data.dir) || '' }));
+    jgRefreshRemote();
+  }
+
   /* ---------------- 初始化 ---------------- */
 
   TOOLS.init = function () {
@@ -673,6 +913,30 @@
     /* v1.15.0（#3/#4）：两个新二级模块 */
     $('#hubCleanup') && $('#hubCleanup').addEventListener('click', () => showPanel('cleanup'));
     $('#hubMaker') && $('#hubMaker').addEventListener('click', () => showPanel('maker'));
+    /* v1.17.0（#4b）：坚果云云同步 */
+    $('#hubJianguo') && $('#hubJianguo').addEventListener('click', () => showPanel('jianguo'));
+
+    /* ---- 坚果云云同步 ---- */
+    $('#jgSave') && $('#jgSave').addEventListener('click', () => {
+      const c = jgReadForm();
+      S.saveSettings();
+      syncJgChip();
+      jgState(c.user && c.pass ? t('src.jg.saved') : t('src.jg.chipOff'), c.user && c.pass ? 'ok' : '');
+      UI.toast(t('src.jg.saved'));
+    });
+    $('#jgTest') && $('#jgTest').addEventListener('click', jgTest);
+    $('#jgRefresh') && $('#jgRefresh').addEventListener('click', jgRefreshRemote);
+    $('#jgPushSrc') && $('#jgPushSrc').addEventListener('click', jgPushSources);
+    $('#jgPullSrc') && $('#jgPullSrc').addEventListener('click', () => jgMergeSources());
+    $('#jgPushBak') && $('#jgPushBak').addEventListener('click', jgPushBackup);
+    $('#jgAuto') && $('#jgAuto').addEventListener('click', () => {
+      const c = jgReadForm();
+      c.auto = !c.auto;
+      $('#jgAuto').classList.toggle('on', c.auto);
+      S.saveSettings();
+      syncJgChip();
+      UI.toast(t(c.auto ? 'src.jg.autoOn' : 'src.jg.autoOff'));
+    });
 
     /* ---- 替换和净化规则 ---- */
     const clMaster = $('#clMaster');

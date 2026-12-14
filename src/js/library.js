@@ -480,6 +480,8 @@
      * 否则右侧会一直显示一本「在别处」的书，看着像选中了却又没高亮。
      */
     LIB.syncDetailWithList();
+    /* v1.17.0（#6）：列表重建后「是否已全选」可能变了，工具栏按钮跟着刷 */
+    LIB.syncSelectAllBtn();
   };
 
   function rowId(target) {
@@ -559,12 +561,37 @@
     return $('#libBody');
   }
 
+  /**
+   * v1.17.0（#6）：所有可能承载条目的容器。
+   *
+   * 这里不能只认 listBody()。隐私空间的列表由 PRIV 自己渲染进 #privBody，
+   * 而「多选 / 全选」的选中集合是全应用共用一个 Set —— 只要把四个容器
+   * 一起扫，浮动选择条就能在书架、有声书、漫画、收藏、隐私空间通用，
+   * 不必再复制一套选择逻辑进 privacy.js。
+   */
+  const SEL_BODIES = ['libBody', 'cmBody', 'searchBody', 'privBody'];
+
+  /**
+   * 当前视图里「看得见的条目」id —— 全选的依据只认屏幕上这一批。
+   * 筛选、分组、模块内搜索都会收窄范围，全选跟着收窄才符合直觉：
+   * 用户看到 12 本，全选就该是 12 本，而不是把库里 200 本全选上。
+   */
+  LIB.visibleIds = function () {
+    if (S.state.view === 'privacy') {
+      return (window.PRIV && PRIV.visibleIds) ? PRIV.visibleIds() : [];
+    }
+    return S.filtered().map((b) => b.id);
+  };
+
   LIB.syncSelection = function () {
-    const body = listBody();
-    if (!body) return;
-    U.$$('.card, .list-row, .crow, tr', body).forEach((n) => {
-      const on = S.state.selection.has(n.dataset.id);
-      n.classList.toggle('picked', on);
+    /* 选中集合是全局的，四套容器一起刷，避免切模块后残留 picked 高亮 */
+    SEL_BODIES.forEach((id) => {
+      const body = $('#' + id);
+      if (!body) return;
+      U.$$('.card, .list-row, .crow, tr, .pv-card', body).forEach((n) => {
+        const on = S.state.selection.has(n.dataset.id);
+        n.classList.toggle('picked', on);
+      });
     });
     const n = S.state.selection.size;
     const bar = $('#selBar');
@@ -574,6 +601,7 @@
         b.id = 'selBar';
         b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:22px;z-index:700;display:flex;align-items:center;gap:10px;padding:8px 8px 8px 16px;border-radius:22px;background:var(--panel);backdrop-filter:blur(24px) saturate(180%);border:1px solid var(--line);box-shadow:var(--shadow-lg);font-size:12.5px';
         b.innerHTML = `<span id="selCount"></span>
+          <button class="btn sm" id="selAll">${ICON.selectAll}<span id="selAllTxt"></span></button>
           <button class="btn sm" id="selMove">${ICON.folder}<span>${esc(t('shelf.moveTo'))}</span></button>
           <button class="btn sm danger" id="selDel">${ICON.trash}<span>${esc(t('tool.batchDelete'))}</span></button>
           <button class="icon-btn" id="selCancel">${ICON.close}</button>`;
@@ -581,11 +609,59 @@
         $('#selCancel', b).addEventListener('click', () => LIB.exitSelect());
         $('#selDel', b).addEventListener('click', () => LIB.deleteSelected());
         $('#selMove', b).addEventListener('click', (ev) => LIB.moveMenu(ev));
+        $('#selAll', b).addEventListener('click', () => LIB.selectAll());
       }
       $('#selCount').textContent = t('tool.selected', { n });
     } else if (bar) {
       bar.remove();
     }
+    LIB.syncSelectAllBtn();
+  };
+
+  /**
+   * v1.17.0（#6）：全选 / 取消全选。
+   *
+   * 触点有两个 —— 工具栏的图标按钮和浮动条里的文字按钮，两者都走这里，
+   * 所以「当前算不算全选」只在这一处判断，避免两边显示打架。
+   * 未指定 force 时按当前状态取反：没选满就全选，选满了就清空。
+   */
+  LIB.selectAll = function (force) {
+    const ids = LIB.visibleIds();
+    if (!ids.length) return;
+    if (!S.state.selectMode) {
+      LIB.enterSelect();
+      S.state.selection.clear();
+    }
+    const sel = S.state.selection;
+    const on = (force === undefined) ? !ids.every((id) => sel.has(id)) : !!force;
+    if (on) ids.forEach((id) => sel.add(id));
+    else ids.forEach((id) => sel.delete(id));
+    LIB.syncSelection();
+  };
+
+  /** 工具栏 #btnSelectAll 与浮动条 #selAll 的文案 / 状态，都从这里出 */
+  LIB.syncSelectAllBtn = function () {
+    const ids = LIB.visibleIds();
+    const sel = S.state.selection;
+    const allOn = ids.length > 0 && ids.every((id) => sel.has(id));
+    const tb = $('#btnSelectAll');
+    if (tb) {
+      /*
+       * v1.17.0（#6）：按钮的显隐也在这里收口。
+       * 用户明确要求的是「书架 / 有声书 / 漫画 / 收藏 / 隐私空间」五个列表，
+       * 所以只在这五个视图 + 已进入多选时出现；列表为空时没东西可选，也收起。
+       * 不放在 App.goto 里，是因为筛选、分组、模块内搜索都会让列表变空，
+       * 显隐必须跟着当前实际条目数走，而不是跟着「切到了哪个视图」。
+       */
+      const SHOW_IN = ['library', 'audiobooks', 'comics', 'favorites', 'privacy'];
+      const show = (S.state.selectMode || SHOW_IN.includes(S.state.view)) && ids.length > 0;
+      tb.classList.toggle('hide', !show);
+      tb.classList.toggle('on', allOn);
+      tb.title = allOn ? t('tool.unselectAll') : t('tool.selectAll');
+      tb.setAttribute('aria-pressed', allOn ? 'true' : 'false');
+    }
+    const bt = $('#selAllTxt');
+    if (bt) bt.textContent = allOn ? t('tool.unselectAll') : t('tool.selectAll');
   };
 
   LIB.select = function (id, scroll) {
@@ -641,6 +717,9 @@
     S.state.selection.clear();
     document.body.classList.add('selecting');
     $('#btnImport').classList.add('hide');
+    /* v1.17.0（#6）：工具栏的全选按钮只在多选模式下出现 */
+    const sa = $('#btnSelectAll');
+    if (sa) sa.classList.remove('hide');
     if (!$('#btnExitSelect')) {
       const b = el('button', 'btn sm');
       b.id = 'btnExitSelect';
@@ -648,6 +727,8 @@
       b.addEventListener('click', () => LIB.exitSelect());
       $('#btnImport').parentNode.insertBefore(b, $('#btnImport'));
     }
+    /* v1.17.0（#6）：进入多选后「是否已全选」要重新判定 */
+    LIB.syncSelectAllBtn();
   };
 
   LIB.exitSelect = function () {
@@ -655,6 +736,9 @@
     S.state.selection.clear();
     document.body.classList.remove('selecting');
     $('#btnImport').classList.remove('hide');
+    /* v1.17.0（#6）：退出多选，全选按钮一并收起 */
+    const sa = $('#btnSelectAll');
+    if (sa) sa.classList.add('hide');
     const b = $('#btnExitSelect');
     if (b) b.remove();
     LIB.syncSelection();
@@ -832,7 +916,26 @@
     if (b.words) addRow('detail.words', `${fmtNum(b.words)} · ${esc(readTime(b.words))}`);
     if (b.encoding) addRow('detail.encoding', esc(b.encoding));
     addRow('detail.added', esc(fmtDate(b.addedAt)));
-    if (b.sourceName) addRow('detail.source', esc(b.sourceName));
+    /*
+     * v1.17.0（#5）：来源书源改成可点击切换。
+     *
+     * 在线书的书源失效是常态（站点关停/改版，实测一份备份里四成站点已死）。
+     * 原来这一行是纯文本，用户看到「来源书源：顶点小说」却点不动 ——
+     * 想换源只能回搜索页重新搜一次、再重新入架，阅读进度全丢。
+     *
+     * 现在它是个按钮：点开弹出「书名匹配的候选书源」列表，选一个就把
+     * 这本书的 sourceId/sourceUrl/link 指向新源，并按章节标题尽可能
+     * 把阅读进度搬过去（见 LIB.switchSource）。
+     */
+    if (b.sourceName) {
+      const canSwitch = b.format === 'NET' || b.type === 'book';
+      const label = esc(b.sourceName)
+        + (canSwitch ? `<span class="ss-ico">${ICON.swap || '⇄'}</span>` : '');
+      addRow('detail.source',
+        canSwitch
+          ? `<button class="src-switch" id="dSwitchSrc" title="${esc(t('detail.switchSrcHint'))}">${label}</button>`
+          : esc(b.sourceName));
+    }
     addRow('detail.shelf', esc(sh ? sh.name : t('shelf.none')));
     if (b.origin) {
       const short = String(b.origin).split(/[\\/]/).slice(-2).join('/');
@@ -902,6 +1005,9 @@
     if (dfC) dfC.addEventListener('click', () => LIB.checkUpdate(b.id, dfC));
     const dfD = $('#dfDownload', box);
     if (dfD && !dfD.disabled) dfD.addEventListener('click', () => LIB.downloadNet(b.id, dfD));
+    /* v1.17.0（#5）：来源书源可点击换源 */
+    const ds = $('#dSwitchSrc', box);
+    if (ds) ds.addEventListener('click', (e) => LIB.switchSource(b.id, e));
   };
 
   /**
@@ -1026,6 +1132,183 @@
   };
 
   /** v1.8.0：从书源下载 / 追加更新后的章节 */
+  /**
+   * v1.17.0（#5）：按书名在所有书源里找这本书，弹出候选列表供切换。
+   *
+   * 参考 MoRead 的「换源」策略，但按本项目的规模做了取舍：
+   *   · 优先「当前在用的源」，其次「上次成功过的源」，最后才是其余启用源
+   *     —— 换源的目的通常是「这个源坏了」，把坏源排在前面没有意义；
+   *   · 关键词用书名，去掉常见的后缀噪声（`（1-3）`、`全集`、`精校版` 之类），
+   *     全名很多站搜不到；
+   *   · 每个候选显示「源名 · 匹配度 · 该源报出的书名」，避免同名不同书。
+   *
+   * 切换动作见 LIB.applySource。
+   */
+  LIB.switchSource = async function (id, ev) {
+    const b = S.findBook(id);
+    if (!b) return;
+    const all = (SRC.sources() || []).filter((s) => s.enabled !== false);
+    if (!all.length) { UI.toast(t('follow.noSource'), 'err'); return; }
+
+    /*
+     * 排序：当前源 → 成功过的 → 其余。
+     * 注意不要把当前源排除掉：用户可能只是想确认「我用的就是它」。
+     */
+    const curKey = String(b.sourceId || b.sourceName || '');
+    const ordered = all.slice().sort((a, b2) => {
+      const isA = a.id === b.sourceId || a.name === b.sourceName ? 0 : 1;
+      const isB = b2.id === b.sourceId || b2.name === b.sourceName ? 0 : 1;
+      if (isA !== isB) return isA - isB;
+      const la = Number(a.lastOkAt) || 0, lb = Number(b2.lastOkAt) || 0;
+      if (la !== lb) return lb - la;
+      return (Number(b2.weight) || 0) - (Number(a.weight) || 0);
+    });
+
+    const kw = cleanTitleForSearch(b.title || '');
+    UI.toast(t('detail.switching', { kw }));
+
+    let items = [];
+    try {
+      items = await SRC.searchOnline(kw, { force: true, srcId: null }) || [];
+    } catch (_) { items = []; }
+
+    /*
+     * 只保留「书名相容」的结果。判据与聚合一致：包含即算同本，
+     * 但要求源不是当前源（当前源那条没有切换意义，除非它就是唯一结果）。
+     */
+    const tl = String(b.title || '').trim().toLowerCase();
+    const cands = items.filter((r) => {
+      const n = String(r.name || '').trim().toLowerCase();
+      if (!n) return false;
+      return n === tl || n.includes(tl) || tl.includes(n);
+    });
+
+    if (!cands.length) {
+      UI.toast(t('detail.noOtherSource', { kw }), 'err');
+      return;
+    }
+
+    /*
+     * 同一本书在同一源里可能出现多条（多站点），按「源名」去重，
+     * 保留匹配度最高的那条。
+     */
+    const bySrc = new Map();
+    for (const r of cands) {
+      const key = String(r.sourceId || r.sourceName || '?');
+      const prev = bySrc.get(key);
+      if (!prev || (r.matchScore || 0) > (prev.matchScore || 0)) bySrc.set(key, r);
+    }
+    const list = Array.from(bySrc.values())
+      .sort((a, b2) => (b2.matchScore || 0) - (a.matchScore || 0))
+      .slice(0, 12);
+
+    const menuItems = [{ labelText: t('detail.switchPick', { n: list.length }) }];
+    for (const r of list) {
+      const isCur = r.sourceId === b.sourceId || r.sourceName === b.sourceName;
+      menuItems.push({
+        label: r.sourceName + (isCur ? ` · ${t('detail.current')}` : ''),
+        hint: [
+          r.name && r.name !== b.title ? r.name : '',
+          r.matchScore ? r.matchScore + '%' : '',
+        ].filter(Boolean).join(' '),
+        on: isCur,
+        onClick: () => LIB.applySource(id, r),
+      });
+    }
+    if (typeof UI.menu === 'function') UI.menu(ev, menuItems);
+  };
+
+  /** 书名清洗：去掉常见后缀噪声，提高跨站命中率 */
+  function cleanTitleForSearch(title) {
+    let s = String(title || '').trim();
+    // 全角括号里的卷次说明：（1-3）、(全套)、【完本】
+    s = s.replace(/[（(【\[][^）)】\]]{0,12}[）)】\]]/g, '');
+    s = s.replace(/(全集|精校版?|校对版?|完本|完结|最新章节|txt|epub)$/i, '');
+    s = s.replace(/\s+/g, ' ').trim();
+    return s || String(title || '').trim();
+  }
+
+  /**
+   * v1.17.0（#5）：真正执行换源。
+   *
+   * 只改「指向」（sourceId / sourceUrl / link / sourceName / 目录地址），
+   * **不动** 阅读进度与添加时间 —— 用户换源是为了"接着读"，不是重来。
+   *
+   * 进度按章节标题对齐（与 MoRead 一致的四级兜底，这里取前两级，
+   * 因为本书的 chapterIndex 本来就是按标题记录的）：
+   *   1) 标题完全一致 → 2) 标题包含 → 3) 按比例落位
+   */
+  LIB.applySource = async function (id, r) {
+    const b = S.findBook(id);
+    if (!b || !r) return;
+    const src = (SRC.sources() || []).find((x) => x.id === r.sourceId)
+      || (SRC.sources() || []).find((x) => x.name === r.sourceName);
+    if (!src) { UI.toast(t('follow.noSource'), 'err'); return; }
+
+    const oldChapter = Number(b.lastChapter) || 0;
+    const oldTitle = (S.state.chapters && S.state.chapters[oldChapter] && S.state.chapters[oldChapter].title) || '';
+
+    UI.job(t('detail.switchingToc'), 30);
+    let chapters = [];
+    let tocErr = '';
+    try {
+      const toc = await tocOf(src, r.link);
+      chapters = toc.chapters || [];
+      tocErr = toc.error || '';
+    } catch (e) {
+      tocErr = e.message || String(e);
+    }
+    UI.jobEnd();
+
+    /* 换源后目录拿不到也别拦着 —— 至少把指向换过去，用户可以稍后补 */
+    let newIndex = 0;
+    if (chapters.length) {
+      newIndex = matchChapterIndex(chapters, oldChapter, oldTitle, Number(b.chapters) || 0);
+    }
+
+    S.upsertBook({
+      id,
+      sourceId: src.id,
+      sourceName: src.name,
+      sourceUrl: src.bookSourceUrl || r.sourceUrl || b.sourceUrl,
+      link: r.link,
+      chapters: chapters.length || b.chapters || 0,
+      lastChapter: newIndex,
+      tocErr,
+      switchedAt: Date.now(),
+      /* 换源后旧的正文缓存已经对不上新目录了，标记一下让阅读器重新抓 */
+      textStale: true,
+    });
+
+    LIB.render();
+    LIB.renderDetail();
+    if (chapters.length) {
+      UI.toast(t('detail.switched', { name: src.name, n: chapters.length }));
+    } else {
+      UI.toast(t('detail.switchedNoToc', { name: src.name, msg: String(tocErr).slice(0, 60) }), 'warn');
+    }
+  };
+
+  /**
+   * 按章节标题把旧进度搬到新目录（v1.17.0 #5）。
+   * 顺序：完全一致 → 包含 → 按比例。都失败就回第 0 章，不硬跳末尾。
+   */
+  function matchChapterIndex(chapters, oldIdx, oldTitle, oldTotal) {
+    const norm = (s) => String(s || '').replace(/\s+/g, '').replace(/第[0-9零一二三四五六七八九十百千]+[章节回]/g, '');
+    const want = norm(oldTitle);
+    if (want) {
+      const exact = chapters.findIndex((c) => norm(c.title) === want);
+      if (exact >= 0) return exact;
+      const inc = chapters.findIndex((c) => norm(c.title).includes(want) || want.includes(norm(c.title)));
+      if (inc >= 0) return inc;
+    }
+    if (oldTotal > 0) {
+      const ratio = oldIdx / oldTotal;
+      return Math.max(0, Math.min(chapters.length - 1, Math.round(ratio * chapters.length)));
+    }
+    return Math.max(0, Math.min(chapters.length - 1, oldIdx));
+  }
+
   LIB.downloadNet = async function (id, btn) {
     const b = S.findBook(id);
     if (!b || !b.link) return;

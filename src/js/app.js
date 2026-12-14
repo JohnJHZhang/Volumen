@@ -224,7 +224,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.16.0');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.17.0');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -255,6 +255,11 @@
       if (tv !== (map[view] || 'nav.library')) $('#viewTitle').textContent = tv;
       LIB.render();
     }
+    /*
+     * v1.17.0（#6）：切视图后全选按钮的显隐与状态要重算。
+     * 放在 goto 末尾统一收口，隐私空间（不走 LIB.render）也能跟上。
+     */
+    if (window.LIB && LIB.syncSelectAllBtn) LIB.syncSelectAllBtn();
     $('#content').scrollTop = 0;
   };
 
@@ -459,6 +464,8 @@
     });
 
     $('#btnDetail').addEventListener('click', () => LIB.toggleDetail());
+    /* v1.17.0（#6）：工具栏全选 —— 没进多选时先自动进入，再灌满当前可见列表 */
+    $('#btnSelectAll').addEventListener('click', () => LIB.selectAll());
     $('#btnDetailClose').addEventListener('click', () => LIB.toggleDetail(false));
     $('#btnSidebar').addEventListener('click', () => {
       $('#app').classList.toggle('sidebar-collapsed');
@@ -496,6 +503,18 @@
       LIB.render();
       LIB.renderSearchMeta();
       if (kw) { S.pushSearchHistory(kw); LIB.renderSearchHistory(); }
+      /*
+       * v1.17.0（#4）：搜索方式分两路。
+       *   网页 —— 抓搜索引擎结果页，在本机识别站点（不走书源规则）；
+       *   书源 —— 原有链路，在已导入的书源里并发检索。
+       * 两者互斥：一次搜索只有一种模式在跑，否则结果区会并存两批互相矛盾的东西。
+       */
+      if (window.WS && WS.mode() === 'web') {
+        if (SRC.clearOnline) SRC.clearOnline();
+        WS.search(kw);
+        return;
+      }
+      if (window.WS) WS.hide();
       /* force：绕过「关键词没变就不重搜」的短路，用户点了就一定有响应 */
       if (SRC.searchOnline && S.state.settings.onlineSearch !== false) {
         if (opts && opts.force) SRC.clearOnlineCache && SRC.clearOnlineCache();
@@ -724,6 +743,7 @@
     $('#btnFilter').title = t('tool.filter');
     $('#btnDetail').title = t('detail.title');
     $('#btnImport').title = t('tool.import');
+    $('#btnSelectAll').title = t('tool.selectAll');
     $('#btnNewShelf').title = t('shelf.new');
     /* v1.9.0：隐私空间工具栏的 title 也要随语言切换 */
     const pvSeg = $$('#privViewSeg button');
@@ -770,6 +790,8 @@
     CM.init();
     AB.init();
     PRIV.init();
+    /* v1.17.0（#4）：网页搜书（搜索页的第二种模式） */
+    if (window.WS && WS.init) WS.init();
     SRC.init();
     /* v1.9.0：功能管理里的导出 / 书签 / 格式转换 */
     if (window.TOOLS && TOOLS.init) TOOLS.init();
@@ -779,7 +801,7 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.16.0');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.17.0');
     /*
      * v1.14.0（#2）：版本更新检测。
      * 放在这里（而不是 init 一开头）是为了让书库渲染、字体加载先跑完；

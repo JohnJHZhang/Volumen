@@ -13,6 +13,8 @@
     starOutline: S('<path d="M12 3.6l2.6 5.4 5.9.8-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.2 5.9-.8z"/>'),
     trash: S('<path d="M5 7h14M10 7V4.8h4V7M6.5 7l.8 12.2a1.4 1.4 0 0 0 1.4 1.3h6.6a1.4 1.4 0 0 0 1.4-1.3L18.5 7"/>'),
     check: S('<path d="M5 12.5l4.5 4.5L19 7"/>'),
+    /* v1.17.0（#6）：列表全选 —— 裁切框里一个勾，与「多选」的裸勾区分开 */
+    selectAll: S('<rect x="3.8" y="3.8" width="16.4" height="16.4" rx="3.2"/><path d="M8.2 12.4l2.8 2.8 4.8-5.4"/>'),
     close: S('<path d="M6 6l12 12M18 6L6 18"/>'),
     plus: S('<path d="M12 5v14M5 12h14"/>'),
     more: S('<circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/>'),

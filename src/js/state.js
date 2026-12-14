@@ -86,6 +86,11 @@
     },
     // v1.6.0：搜索模块是否同时检索已导入书源（关闭后只查本地书架）
     onlineSearch: true,
+    /* v1.17.0（#4）：搜索方式与网页搜书偏好 */
+    searchMode: 'src',            // src 书源 | web 网页
+    webSearch: {
+      engine: 'bing',             // bing | baidu | sogou | so360
+    },
     // v1.7.0：书源检索策略
     sourceSearch: {
       mode: 'fuzzy',      // fuzzy 模糊匹配 | exact 精准搜索
@@ -95,6 +100,12 @@
     download: { dir: '', concurrency: 4, keepSource: true, autoCover: true },
     // WebDAV 备份
     webdav: { url: '', user: '', pass: '', dir: '/Folio', auto: false, lastSyncAt: 0 },
+    /*
+     * v1.17.0（#4b）坚果云云同步。
+     * 地址不存 —— 坚果云固定是 dav.jianguoyun.com/dav，只让用户填账号与应用密码。
+     * auto 为真时，启动与退出各推一次整包备份。
+     */
+    jianguo: { user: '', pass: '', dir: '/Volumen', auto: false, lastSyncAt: 0 },
     // Kindle 推送（SMTP）
     kindle: {
       enabled: false, host: '', port: 465, secure: true,
