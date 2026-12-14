@@ -360,8 +360,29 @@
         <p>${esc(t('search.hint'))}</p>`;
       return wrap;
     }
-    // v1.8.0：搜了但没命中时的专属文案
+    /*
+     * v1.15.0（#6）：搜了但本地书架没命中。
+     *
+     * 老实现无条件铺一块 320px 高的空状态，而书源在线结果渲染在它下面的
+     * #onlineSearch 里 —— 用户实测时书源已扫出 652 条，屏幕正中却顶着一个
+     * 巨大的「没有搜索到内容」，看起来像是整体搜索失败（截图问题）。
+     *
+     * 现在按三种情形分档：
+     *   A. 书源已有结果      → 只留一条单行提示，把版面全让给结果
+     *   B. 书源还在检索      → 单行「正在检索…」，不抢空间
+     *   C. 书源也真的空      → 保留完整空状态（此时它确实是唯一信息）
+     */
     if (view === 'search' && S.state.query) {
+      const on = onlineState();
+      const hasOnline = on.items > 0;
+      const scanning = !hasOnline && on.busy;
+      if (hasOnline || scanning) {
+        wrap.classList.add('empty-slim');
+        wrap.innerHTML = `
+          <div class="art">${ICON.search}</div>
+          <p>${esc(t(hasOnline ? 'search.localNone' : 'search.localNoneBusy', { q: S.state.query }))}</p>`;
+        return wrap;
+      }
       wrap.innerHTML = `
         <div class="art">${ICON.search}</div>
         <h3>${esc(t('search.noHit'))}</h3>
@@ -377,6 +398,23 @@
     const btn = wrap.querySelector('#emptyImport');
     if (btn) btn.addEventListener('click', () => LIB.importDialog());
     return wrap;
+  }
+
+  /**
+   * v1.15.0（#6）：读一眼书源在线检索的现状。
+   * 在线结果由 sources.js 维护（SRC.__online），这里只读不写；
+   * 拿不到就当作「没有在线结果」，空状态退回原来的完整版。
+   */
+  function onlineState() {
+    try {
+      const o = (window.SRC && window.SRC.__online) || {};
+      return {
+        items: Array.isArray(o.items) ? o.items.length : 0,
+        busy: !!o.busy,
+      };
+    } catch (_) {
+      return { items: 0, busy: false };
+    }
   }
 
   /** 该模块自身是否一条内容都没有（与筛选条件无关） */

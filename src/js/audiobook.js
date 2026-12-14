@@ -160,11 +160,19 @@
       if (f) {
         /* 指数平滑：直接套用每帧数据会抖成噪点 */
         for (let i = 0; i < n; i++) wave.live[i] += (f[i] - wave.live[i]) * 0.55;
-        /* 整体响度取均值，用来给静态轮廓做一次轻微放大，形成「整块在呼吸」 */
+        /*
+         * v1.15.0（#7）：整体响度改用「快起慢落」。
+         * 等系数平滑（原来统一 0.2）在 60fps 下约 130ms 才跟上，
+         * 且起落一样快，视觉上像被压平的呼吸条，跳不起来。
+         * 现在上升系数 0.5（约 30ms 到 90%），下降 0.12（约 250ms 回落），
+         * 就是电平表常见的 attack/release 手感 —— 声音一响整条立刻胀开，
+         * 停下来再缓缓收回，人眼才读得出"这一下有多响"。
+         */
         let sum = 0;
         for (let i = 0; i < n; i++) sum += wave.live[i];
         const avg = sum / n;
-        wave.env += (avg - wave.env) * 0.2;
+        const k = avg > wave.env ? 0.5 : 0.12;
+        wave.env += (avg - wave.env) * k;
       }
       drawWave(currentRatio());
       wave.raf = requestAnimationFrame(tick);
@@ -295,32 +303,51 @@
   /**
    * 取第 i 根柱子该画多高（0..1）。
    *
-   * 这是 v1.13.0（#1）的核心：
-   * - 静态时用整段峰值 peaks[i]，波形仍是一件「有信息量的图」；
-   * - 实时模式下，把播放头所在位置前后一个窗口里的柱子，
-   *   替换成当前频谱的实时幅度 —— 于是柱子会随人声起伏跳动。
+   * v1.13.0（#1）的初版只让播放头前后一小段随声音动，其余保持静态轮廓。
+   * v1.15.0（#7）改成用户要的样子 —— **整体跳动**：
    *
-   * 为什么不是「整条都动」：一条 40 分钟的音频，整条同步跳动
-   * 会同时失去「进度感」和「形状感」，看起来像坏掉的屏保。
-   * 所以只让播放头附近一小段随声音动，其余保持静态轮廓，
-   * 这样既看得到「现在的声音有多大」，也还看得出「在哪一段」。
+   *   高度 = 骨架形状(peaks[i]) × 整体响度增益 + 频谱纹理 + 播放头强调
+   *
+   * 三层含义：
+   *   1. 整体增益 —— 由 `wave.env`（当前帧的能量均值，已做时间平滑）驱动，
+   *      安静处整条压到 0.6 倍左右、人声起来时放大到 1.3 倍，这样一眼就能
+   *      看出"现在声音大不大"，而不是只有播放头那一小撮在动；
+   *   2. 频谱纹理 —— 把实时频谱按时间轴位置铺到整条柱子上，读的是
+   *      "此刻这段声音长什么样"，幅度收得比较小，避免盖掉整体起伏；
+   *   3. 播放头强调 —— 保留初版的局部抬升，让"正在播的这一点"仍然最亮最高。
+   *
+   * 为什么不当成"每根柱子独立跟随"：那样整条会变成随机噪点，既失去
+   * 音频形状（这是波浪图存在的意义），也让人看不出进度。整条同步起伏 +
+   * 局部细节，才是"声音大时一起跳一下"的观感。
    */
   function barValue(i, n, peaks, playedIdx, liveOn) {
     const base = peaks[i] || 0;
     if (!liveOn || !wave.live || !wave.live.length) return base;
-    /* 实时窗口：播放头前后各 win 根，越靠近播放头权重越高 */
-    const win = Math.max(4, Math.round(n * 0.045));
-    const d = i - playedIdx;
-    if (d < -win || d > win) return base;
-    const wgt = 1 - Math.abs(d) / (win + 1);
-    const lv = wave.live[i % wave.live.length] || 0;
+
+    /* 整体响度：wave.env 是均值，实测有声书安静段约 0.05、正常朗读 0.2~0.4，
+       乘 2.2 后落在 0.1~0.9，正好铺满我们要的增益区间 */
+    const env = Math.min(1, Math.max(0, (wave.env || 0) * 2.2));
+    /* 安静时 0.58 倍（波形仍在，只是收窄），最响时 1.30 倍 */
+    const gain = 0.58 + env * 0.72;
+
     /*
-     * 用实时幅度做「抬升」而不是完整替换：
-     * 单纯替换会让波形形状丢失（安静段落整片塌平），
-     * 抬升则保留轮廓、只叠加上「此刻有多响」。
+     * 频谱纹理：wave.live 的长度是柱数，但各样式用的柱数不同
+     * （块状 0.55n、点阵按宽度算），所以按「相对位置」取频谱而不是按 i 取。
      */
-    const lift = lv * (0.85 + wave.env * 0.9);
-    return Math.min(1, base * (0.55 + wgt * 0.25) + lift * wgt * 1.15);
+    const L = wave.live.length;
+    const fi = Math.min(L - 1, Math.max(0, Math.floor((i / Math.max(1, n)) * L)));
+    const lv = wave.live[fi] || 0;
+
+    /* 播放头附近额外强调（保留初版的"此刻最响"细节） */
+    const win = Math.max(4, Math.round(n * 0.045));
+    const d = Math.abs(i - playedIdx);
+    const near = d <= win ? 1 - d / (win + 1) : 0;
+
+    const v = base * gain            /* 整体随响度伸缩 */
+      + lv * (0.16 + near * 0.55)    /* 频谱纹理，越靠近播放头越明显 */
+      + near * env * 0.34;           /* 播放头随整体响度再抬一点 */
+
+    return Math.min(1, Math.max(0.012, v));
   }
 
   /** 画波形；ratio 为已播放比例（0..1） */

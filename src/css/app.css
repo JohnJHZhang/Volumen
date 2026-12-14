@@ -904,6 +904,49 @@ table.tbl td, table.tbl th { overflow: hidden; }
 .empty p { font-size: 12.5px; color: var(--text-3); max-width: 340px; line-height: 1.55; }
 .empty .btn { margin-top: 6px; }
 
+/*
+ * v1.15.0（#6）：空状态瘦身。
+ * 原来无论有没有检索结果，`.empty` 都以 `padding:70px` + 74px 图标 + 双行说明
+ * 铺满整页，在 1440×900 的窗口里量到的高度是 320px 上下，把「来自书源的结果
+ * 652 条」挤到看不见的地方 —— 用户看到的是「巨大的空状态 + 明明有 652 条结果」。
+ * 现在分两档：
+ *   .empty          —— 真空（没书、没导入书源），保持原有分量
+ *   .empty.empty-slim —— 有结果但主列表没命中 / 正在等结果，压成一条提示带
+ */
+.empty.empty-slim {
+  padding: 22px 20px 18px;
+  gap: 8px;
+  justify-content: flex-start;
+}
+.empty.empty-slim .art {
+  width: 40px; height: 40px;
+  border-radius: 12px;
+  margin-bottom: 0;
+}
+.empty.empty-slim .art svg { width: 19px; height: 19px; }
+.empty.empty-slim h3 { font-size: 13px; font-weight: 600; }
+.empty.empty-slim p {
+  font-size: 12px; max-width: 420px; line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.empty.empty-slim .btn { margin-top: 2px; height: 26px; font-size: 12px; }
+
+/* 目录为空时的说明条（详情面板里） */
+.toc-empty {
+  margin: 8px 0 2px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg-sunken);
+  border: 1px dashed var(--line);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-3);
+  word-break: break-word;
+}
+[data-theme="dark"] .toc-empty { background: rgba(255,255,255,.035); }
+.toc-empty b { color: var(--text-2); font-weight: 620; }
+
 /* ==========================================================================
    Detail panel (right)
    ========================================================================== */
@@ -2267,6 +2310,44 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .alt-src .as-item[disabled] { opacity: .55; cursor: default; }
 
+/*
+ * v1.15.0（#2）：候选源里的结构件。
+ * 一个按钮里现在有三段信息：源名 / 书名（与主书名不同才出现）/ 匹配度，
+ * 用 flex + 分隔点排开，源名过长时先截断它，别把匹配度挤没了。
+ */
+.alt-src .as-item {
+  display: inline-flex; align-items: baseline; gap: 5px;
+}
+.alt-src .as-sw {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 132px;
+}
+.alt-src .as-nm {
+  max-width: 150px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding-left: 5px;
+  border-left: 1px solid currentColor;
+  opacity: .72;
+  font-size: 10.5px;
+}
+.alt-src .as-score {
+  font-size: 9.5px; font-variant-numeric: tabular-nums;
+  opacity: .55; letter-spacing: .02em;
+}
+/* 源已被删除 / 不在书源库：虚线框 + 划掉，一眼看出点不动 */
+.alt-src .as-item.dead {
+  border-style: dashed;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  opacity: .5;
+}
+.alt-src .as-warn {
+  font-size: 10px; color: var(--warn, #c8871a);
+  padding: 1px 6px; border-radius: 6px;
+  background: rgba(200,135,26,.12);
+  max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
 /* ==========================================================================
    书源：筛选栏 / 登录面板
    ========================================================================== */
@@ -3442,3 +3523,196 @@ body.col-resizing * { cursor: col-resize !important; }
 .cv-tag.ok { background: rgba(40,160,90,.13); color: #217a49; }
 [data-theme="dark"] .cv-tag.err { color: #ff8b84; }
 [data-theme="dark"] .cv-tag.ok { color: #6fdc9c; }
+
+/* ==========================================================================
+   v1.15.0（#3）替换和净化规则
+   ========================================================================== */
+.switch-wrap { display: flex; align-items: center; gap: 7px; }
+.switch-wrap .sw-lbl { font-size: 12px; color: var(--text-2); }
+
+.cl-url-row {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 11px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+}
+[data-theme="dark"] .cl-url-row { background: rgba(255,255,255,.04); }
+.cl-url-row .text { flex: 1 1 auto; min-width: 0; }
+
+.cl-paste {
+  margin: 0 0 11px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+}
+[data-theme="dark"] .cl-paste { background: rgba(255,255,255,.04); }
+.cl-paste textarea {
+  width: 100%; min-height: 108px; resize: vertical;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 12px; line-height: 1.65;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+[data-theme="dark"] .cl-paste textarea { background: rgba(255,255,255,.055); }
+.cl-paste .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+
+.cl-test-row {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 11px; flex-wrap: wrap;
+}
+.cl-test-row .n { font-size: 12px; color: var(--text-3); }
+.cl-test-row .select { max-width: 220px; }
+
+.cl-test-out {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+}
+[data-theme="dark"] .cl-test-out { background: rgba(255,255,255,.035); }
+.cl-test-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 9px; }
+.cl-test-head b { font-size: 12.5px; font-weight: 600; }
+.cl-testing { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
+.cl-testing.err { color: #d0453f; }
+.cl-test-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 900px) { .cl-test-cols { grid-template-columns: 1fr; } }
+.cl-test-cols > div { min-width: 0; }
+.cl-cc {
+  font-size: 10px; font-weight: 640; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--text-3); margin-bottom: 5px;
+}
+.cl-test-cols pre {
+  margin: 0; padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-size: 11.5px; line-height: 1.7;
+  font-family: var(--font-ui);
+  color: var(--text-2);
+  max-height: 210px; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+}
+[data-theme="dark"] .cl-test-cols pre { background: rgba(255,255,255,.055); }
+
+.cl-list { display: flex; flex-direction: column; gap: 7px; }
+.cl-item {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  transition: border-color .15s, opacity .15s;
+}
+.cl-item:hover { border-color: var(--line-strong); }
+.cl-item.off { opacity: .55; }
+.cl-item .switch { margin-top: 2px; flex: 0 0 auto; }
+.cl-main { flex: 1 1 auto; min-width: 0; }
+.cl-item .cl-t { font-size: 12.5px; font-weight: 560; margin-bottom: 3px; }
+.cl-item .cl-p {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  font-size: 11px; color: var(--text-2);
+}
+.cl-item .cl-p code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10.5px;
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+[data-theme="dark"] .cl-item .cl-p code { background: rgba(255,255,255,.06); }
+.cl-item .cl-arrow { color: var(--text-3); font-size: 11px; }
+.cl-item .cl-del { color: #d0453f; font-size: 10.5px; }
+[data-theme="dark"] .cl-item .cl-del { color: #ff8b84; }
+.cl-item .cl-m { display: flex; gap: 5px; margin-top: 5px; }
+.cl-side { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.cl-side .icon-btn { opacity: .55; }
+.cl-side .icon-btn:hover { opacity: 1; }
+
+/* ==========================================================================
+   v1.15.0（#4）一键制作书源
+   ========================================================================== */
+.mk-lead {
+  font-size: 12px; line-height: 1.7;
+  color: var(--text-3);
+  margin: 0 0 14px;
+  max-width: 720px;
+}
+.mk-form {
+  display: flex; align-items: flex-end; gap: 10px;
+  margin-bottom: 14px; flex-wrap: wrap;
+}
+.mk-f { display: flex; flex-direction: column; gap: 5px; flex: 1 1 320px; min-width: 0; }
+.mk-f .mk-l { font-size: 10.5px; font-weight: 640; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); }
+.mk-f .text { width: 100%; }
+
+.mk-steps { display: flex; flex-direction: column; gap: 5px; margin-bottom: 14px; }
+.mk-step {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+}
+[data-theme="dark"] .mk-step { background: rgba(255,255,255,.035); }
+.mk-step .mk-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  flex: 0 0 auto; position: relative; top: -1px;
+  background: var(--text-3);
+}
+.mk-step.ok .mk-dot { background: #217a49; }
+.mk-step.err .mk-dot { background: #d0453f; }
+[data-theme="dark"] .mk-step.ok .mk-dot { background: #6fdc9c; }
+[data-theme="dark"] .mk-step.err .mk-dot { background: #ff8b84; }
+.mk-step .mk-n { font-weight: 560; color: var(--text-2); flex: 0 0 auto; }
+.mk-step.err .mk-n { color: #d0453f; }
+[data-theme="dark"] .mk-step.err .mk-n { color: #ff8b84; }
+.mk-step .mk-d { color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.mk-result {
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  overflow: hidden;
+}
+.mk-res-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-sunken);
+  flex-wrap: wrap;
+}
+[data-theme="dark"] .mk-res-head { background: rgba(255,255,255,.04); }
+.mk-res-head .mk-res-t { font-size: 13px; font-weight: 600; }
+.mk-res-note {
+  padding: 8px 12px 0;
+  font-size: 11.5px; line-height: 1.6; color: var(--text-3);
+}
+.mk-res-note:empty { display: none; }
+.mk-json {
+  margin: 0; padding: 11px 13px 14px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px; line-height: 1.65;
+  color: var(--text-2);
+  max-height: 340px; overflow: auto;
+  white-space: pre;
+}
+
+.mk-hint {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-sunken);
+  border: 1px dashed var(--line);
+  font-size: 11.5px; line-height: 1.7; color: var(--text-3);
+}
+[data-theme="dark"] .mk-hint { background: rgba(255,255,255,.03); }
+.mk-hint b { color: var(--text-2); font-weight: 620; margin-right: 4px; }

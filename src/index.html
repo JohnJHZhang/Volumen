@@ -101,7 +101,7 @@
           <div class="au-line">
             <span class="au-copy">©</span><span class="au-id">JohnJHZhang</span>
             <!-- v1.14.0（#2）：有新版时这里变成可点的更新徽标 -->
-            <button class="au-ver" id="appVersion" title="">v1.14.0</button>
+            <button class="au-ver" id="appVersion" title="">v1.15.0</button>
           </div>
           <a class="au-link" id="auGithub" href="https://github.com/JohnJHZhang/Volumen" title="github.com/JohnJHZhang/Volumen">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
@@ -376,6 +376,23 @@
                     <div class="hc-d" data-i18n="src.convert.desc">MOBI / AZW3 → EPUB，TXT、EPUB 互转</div>
                   </div>
                 </div>
+                <!-- v1.15.0（#3）：替换与净化规则 -->
+                <div class="hub-card" id="hubCleanup">
+                  <div class="hc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h9l5 5v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M14 4v5h5"/><path d="M8.5 13.5l2.2 2.2 4-4.4"/></svg></div>
+                  <div class="hc-main">
+                    <div class="hc-t" data-i18n="src.cleanup.title">替换和净化规则</div>
+                    <div class="hc-d" data-i18n="src.cleanup.desc">清理广告行、水印与冗余空行，可导入文件或网址</div>
+                  </div>
+                  <div class="hc-side"><span class="chip" id="hubCleanupCount">0</span></div>
+                </div>
+                <!-- v1.15.0（#4）：一键制作书源 -->
+                <div class="hub-card" id="hubMaker">
+                  <div class="hc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg></div>
+                  <div class="hc-main">
+                    <div class="hc-t" data-i18n="src.maker.title">一键制作书源</div>
+                    <div class="hc-d" data-i18n="src.maker.desc">输入站点网址自动探测规则，可导出 .json 或直接导入</div>
+                  </div>
+                </div>
               </div>
             </div>
             <!--
@@ -557,6 +574,89 @@
                   </div>
   
               </div>
+
+              <!-- ============ v1.15.0 替换和净化规则 ============ -->
+              <div class="src-panel" id="srcPanelCleanup">
+                <div class="sub-actions">
+                  <div class="switch-wrap">
+                    <div class="switch" id="clMaster"></div>
+                    <span class="sw-lbl" data-i18n="src.cleanup.master">启用净化</span>
+                  </div>
+                  <span class="chip" id="clCount">0</span>
+                  <div class="tb-spacer"></div>
+                  <button class="btn ghost sm" id="clImportFile" data-i18n="src.cleanup.fromFile">从文件导入</button>
+                  <button class="btn ghost sm" id="clImportUrl" data-i18n="src.cleanup.fromUrl">从网址导入</button>
+                  <button class="btn ghost sm" id="clImportPaste" data-i18n="src.cleanup.fromPaste">粘贴导入</button>
+                  <button class="btn primary sm" id="clAdd" data-i18n="src.cleanup.add">新增规则</button>
+                </div>
+
+                <div class="cl-url-row hide" id="clUrlRow">
+                  <input class="text" id="clUrlInput" type="text"
+                    placeholder="https://example.com/rules.txt 或 rules.json">
+                  <button class="btn primary sm" id="clUrlGo" data-i18n="src.cleanup.fetch">读取</button>
+                  <button class="btn ghost sm" id="clUrlCancel" data-i18n="common.cancel">取消</button>
+                </div>
+
+                <div class="cl-paste hide" id="clPasteRow">
+                  <textarea id="clPasteArea" placeholder="每行一条：查找内容 => 替换为&#10;也支持 /正则/替换/g 或 JSON 数组"></textarea>
+                  <div class="row">
+                    <div class="tb-spacer"></div>
+                    <button class="btn ghost sm" id="clPasteCancel" data-i18n="common.cancel">取消</button>
+                    <button class="btn primary sm" id="clPasteGo" data-i18n="src.cleanup.parse">解析并导入</button>
+                  </div>
+                </div>
+
+                <div class="cl-test-row">
+                  <span class="n" data-i18n="src.cleanup.testOn">试运行用书</span>
+                  <select class="select" id="clTestBook"></select>
+                  <button class="btn ghost sm" id="clTestGo" data-i18n="src.cleanup.test">试运行</button>
+                  <div class="tb-spacer"></div>
+                  <button class="btn ghost sm" id="clClearAll" data-i18n="src.cleanup.clearAll">清空全部</button>
+                </div>
+                <div class="cl-test-out hide" id="clTestOut"></div>
+
+                <div class="cl-list" id="clList"></div>
+              </div>
+
+              <!-- ============ v1.15.0 一键制作书源 ============ -->
+              <div class="src-panel" id="srcPanelMaker">
+                <div class="mk-lead" data-i18n="src.maker.lead">
+                  输入一个书站首页网址，程序会依次探测搜索入口、结果列表、详情页、目录与正文，
+                  生成一份可直接使用的书源。探测不成功的站点会在下方逐步说明卡在哪一环。
+                </div>
+
+                <div class="mk-form">
+                  <label class="mk-f">
+                    <span class="mk-l" data-i18n="src.maker.site">站点网址</span>
+                    <input class="text" id="mkUrl" type="text" placeholder="https://www.example.com">
+                  </label>
+                  <label class="mk-f">
+                    <span class="mk-l" data-i18n="src.maker.kw">测试关键词</span>
+                    <input class="text" id="mkKw" type="text" placeholder="三体" style="max-width:160px">
+                  </label>
+                  <button class="btn primary" id="mkGo" data-i18n="src.maker.go">开始探测</button>
+                </div>
+
+                <div class="mk-steps" id="mkSteps"></div>
+
+                <div class="mk-result hide" id="mkResult">
+                  <div class="mk-res-head">
+                    <div class="mk-res-t" id="mkResName"></div>
+                    <span class="chip" id="mkResScore"></span>
+                    <div class="tb-spacer"></div>
+                    <button class="btn ghost sm" id="mkExport" data-i18n="src.maker.export">导出 .json</button>
+                    <button class="btn primary sm" id="mkImport" data-i18n="src.maker.import">直接导入</button>
+                  </div>
+                  <div class="mk-res-note" id="mkResNote"></div>
+                  <pre class="mk-json" id="mkJson"></pre>
+                </div>
+
+                <div class="mk-hint">
+                  <b data-i18n="src.maker.tipTitle">手工补规则</b>
+                  <span data-i18n="src.maker.tipBody">自动探测覆盖的是常见书站结构。若某一步失败，可在导出的 JSON 里补上对应的 CSS 选择器后再导入，规则引擎支持 CSS / XPath / 正则 / JSONPath 混用。</span>
+                </div>
+              </div>
+
             </div>
           </div>
 
@@ -1117,7 +1217,7 @@
                 <div class="about-card">
                   <div class="about-logo"><img src="../assets/logo-256.png" alt="竹卷 · Volumen"></div>
                   <div class="about-name">竹卷 · Volumen</div>
-                  <div class="about-ver" id="aboutVer">v1.14.0</div>
+                  <div class="about-ver" id="aboutVer">v1.15.0</div>
                   <div class="about-desc" data-i18n="set.privacy">所有书籍与设置均保存在本机，不上传任何数据。</div>
                   <div class="about-meta" id="aboutMeta"></div>
                 </div>

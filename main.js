@@ -15,6 +15,10 @@ const mobi = require('./lib/mobi');
 const textlib = require('./lib/text');
 const zipwrite = require('./lib/zipwrite');
 const engine = require('./lib/source-engine');
+/* v1.15.0（#3）：替换与净化规则引擎 */
+const cleanup = require('./lib/cleanup');
+/* v1.15.0（#4）：一键制作书源（站点结构探测 + 规则生成） */
+const maker = require('./lib/source-maker');
 const webdav = require('./lib/webdav');
 const smtp = require('./lib/smtp');
 const platforms = require('./lib/platforms');
@@ -217,6 +221,33 @@ async function fetchText(url, opts = {}) {
   }
 }
 engine.setNetFetcher(fetchText);
+/*
+ * v1.15.0（#3）：把 Buffer 解成字符串，兼带 BOM 与 GBK 兜底。
+ * 书源导入里原本内联了这段逻辑；净化规则文件要复用它，
+ * 提出来一份，避免两处 Keyword 编码策略漂移。
+ */
+function decodeText(buf) {
+  let raw = buf.toString('utf8');
+  const hasBom = raw.charCodeAt(0) === 0xfeff;
+  if (hasBom) raw = raw.slice(1);
+  /* 没 BOM 却出现替换字符，多半是按 UTF-8 读 GBK 了 */
+  if (!hasBom && /\uFFFD/.test(raw)) {
+    try { raw = new TextDecoder('gb18030').decode(buf); } catch (_) { /* 无 gb18030 支持则沿用 utf8 */ }
+  }
+  return raw;
+}
+/*
+ * v1.15.0（#4）：一键制作书源要自己发请求探站点结构。
+ * 直接借用 engine 的 fetchText（已含 UA / 编码嗅探 / 超时 / 状态码判断），
+ * 让 maker 不必重复一套网络层；它只需要 body 字符串。
+ */
+maker.setEngine({
+  fetchText: async (url, opts) => {
+    const r = await fetchText(url, opts || {});
+    if (r.status >= 400) throw new Error('HTTP ' + r.status);
+    return r.body;
+  },
+});
 // WebDAV 复用 Electron 的 net.fetch，自动继承系统代理与证书策略
 webdav.setFetcher((u, o) => net.fetch(u, o));
 
@@ -232,7 +263,12 @@ function registerIpc() {
 
   /* --- 索引 --- */
   handle('index:load', () => store.loadIndex());
-  handle('index:save', (idx) => { store.saveIndex(idx); return true; });
+  handle('index:save', (idx) => {
+    store.saveIndex(idx);
+    /* v1.15.0（#3）：规则改了，净化缓存必须立刻作废，否则改完看着没变化 */
+    _cleanCache = null;
+    return true;
+  });
   handle('index:patch', (patch) => {
     const idx = store.loadIndex();
     Object.assign(idx, patch);
@@ -688,6 +724,43 @@ function registerIpc() {
   });
 
   /* --- 正文读取 --- */
+  /*
+   * v1.15.0（#3）：读取正文时套用替换与净化规则。
+   *
+   * 规则表存在 index.settings.cleanupRules 里（随设置一起跨机备份），
+   * 章节正文本身不落「已净化」副本 —— 用户随时可以开关某条规则，
+   * 若把净化结果缓存下来，改规则就得整库重算，且原文明文被覆盖后
+   * 再想「关掉规则看看原文」就没有了。每次读章节跑一遍规则，
+   * 一条 30 章的章节表也就几毫秒，比缓存一致性麻烦省事得多。
+   */
+  let _cleanCache = null;
+  let _cleanCacheAt = 0;
+  function cleanRules() {
+    /*
+     * 规则表随每次翻页都要用，别每次都去读 1MB 的 index.json
+     * （998 个书源的索引解析一次约 5ms，翻 30 章就是 150ms 白费）。
+     * 用 800ms 的短缓存 + index:save 时主动作废，改规则立刻生效。
+     */
+    const now = Date.now();
+    if (_cleanCache && now - _cleanCacheAt < 800) return _cleanCache;
+    let rules = [];
+    try {
+      const idx = store.loadIndex();
+      const st = (idx && idx.settings) || {};
+      /* 总开关关着就一条都不套，用户想「看看原文」时不用逐条关 */
+      if (st.cleanupEnabled === false) rules = [];
+      else if (Array.isArray(st.cleanupRules)) rules = st.cleanupRules.filter((x) => x && x.enabled !== false);
+    } catch (_) { rules = []; }
+    _cleanCache = rules;
+    _cleanCacheAt = now;
+    return rules;
+  }
+  function withClean(text) {
+    const rules = cleanRules();
+    if (!rules.length) return text;
+    try { return cleanup.apply(text, rules); } catch (_) { return text; }
+  }
+
   handle('book:chapters', (bookId) => {
     const t = store.loadBookText(bookId);
     if (!t) return { chapters: [] };
@@ -696,11 +769,17 @@ function registerIpc() {
   handle('book:chapter', (bookId, index) => {
     const t = store.loadBookText(bookId);
     if (!t || !t.chapters[index]) return null;
-    return { title: t.chapters[index].title, text: t.chapters[index].text, total: t.chapters.length };
+    return {
+      title: t.chapters[index].title,
+      text: withClean(t.chapters[index].text),
+      total: t.chapters.length,
+    };
   });
   handle('book:chaptersText', (bookId) => {
     const t = store.loadBookText(bookId);
-    return t ? t.chapters : [];
+    if (!t) return [];
+    /* v1.15.0（#3）：导出 / 备份拿到的应该是净化后的正文，与阅读界面一致 */
+    return t.chapters.map((c) => ({ title: c.title, text: withClean(c.text) }));
   });
   handle('book:deleteText', (bookId) => {
     store.deleteBookText(bookId);
@@ -830,9 +909,147 @@ ${navItems}
     return { path: outPath, chapters: book.chapters.length };
   });
 
-  /* --- 书源 --- */
-  handle('source:parseFile', async (filePath) => {
+  /* --- v1.15.0（#3）：替换与净化规则 --- */
+
+  /**
+   * 从本地文件解析规则。文件可能是 JSON 也可能是纯文本，
+   * 编码可能是 UTF-8（带/不带 BOM）或 GBK —— 与书源导入同一套兜底策略。
+   */
+  handle('cleanup:parseFile', async (filePath) => {
     if (!filePath) throw new Error('未选择文件');
+    let buf;
+    try { buf = fs.readFileSync(filePath); }
+    catch (e) { throw new Error(`无法读取文件：${path.basename(filePath)}（${e.code || e.message}）`); }
+    if (!buf.length) throw new Error('文件内容为空');
+    return cleanup.parse(decodeText(buf));
+  });
+
+  /** 从网址拉规则文件。同样走 fetchText，自动继承代理与编码嗅探。 */
+  handle('cleanup:parseUrl', async (url) => {
+    const u = String(url || '').trim();
+    if (!/^https?:\/\//i.test(u)) throw new Error('需要 http/https 开头的完整网址');
+    const r = await fetchText(u);
+    if (r.status >= 400) throw new Error('HTTP ' + r.status);
+    const out = cleanup.parse(r.body);
+    out.url = u;
+    return out;
+  });
+
+  /** 直接把渲染层粘贴的文本变成规则（不落盘） */
+  handle('cleanup:parseText', (txt) => cleanup.parse(txt));
+
+  /**
+   * 试运行：拿一本书的首章跑一遍规则，把命中数与前后对照都给回去。
+   * 用户点「试一下」时最想知道两件事：这条规则到底有没有命中、命中之后长什么样。
+   */
+  handle('cleanup:test', (bookId, rule, chapterIndex) => {
+    const t = store.loadBookText(bookId);
+    if (!t || !t.chapters || !t.chapters.length) throw new Error('这本书还没有本地正文，无法试运行');
+    const i = Math.max(0, Math.min(t.chapters.length - 1, Number(chapterIndex) || 0));
+    const raw = String(t.chapters[i].text || '');
+    const n = cleanup.count(raw, rule);
+    return {
+      chapter: i,
+      title: t.chapters[i].title || '',
+      total: t.chapters.length,
+      hits: n,
+      before: cleanup.preview(raw, rule) || raw.slice(0, 160),
+      /* v1.15.0（#3）：整段原文的前 1600 字，供「原文 / 净化后」对照展示用 */
+      beforeText: raw.slice(0, 1600),
+      /* after 是「只应用这一条」的结果；整表结果看 cleanupTestAll */
+      after: cleanup.apply(raw, [Object.assign({}, rule, { enabled: true })]).slice(0, 1600),
+      beforeLen: raw.length,
+    };
+  });
+
+  /**
+   * 试运行整张表：给统计用（多少条规则、在首章各命中几次）。
+   */
+  handle('cleanup:testAll', (bookId, rules, chapterIndex) => {
+    const t = store.loadBookText(bookId);
+    if (!t || !t.chapters || !t.chapters.length) throw new Error('这本书还没有本地正文，无法试运行');
+    const i = Math.max(0, Math.min(t.chapters.length - 1, Number(chapterIndex) || 0));
+    const raw = String(t.chapters[i].text || '');
+    const list = Array.isArray(rules) ? rules : [];
+    return {
+      chapter: i,
+      title: t.chapters[i].title || '',
+      beforeLen: raw.length,
+      afterLen: cleanup.apply(raw, list).length,
+      hits: list.map((r) => ({ id: r && r.id, hits: cleanup.count(raw, r) })),
+    };
+  });
+
+  /**
+   * 清空缓存的「已净化」正文，让下次打开按新规则重新算。
+   * v1.15.0（#3）：净化在读取时即时套用（见 withClean），本就不落盘缓存，
+   * 这里保留接口只为兼容可能存在的旧缓存文件。
+   */
+  handle('cleanup:reset', () => ({ removed: 0 }));
+
+  /* --- v1.15.0（#4）：一键制作书源 --- */
+
+  /**
+   * 探测站点并生成书源。
+   * 整个过程要跑十几个请求，可能十几秒；渲染层会显示分步进度，
+   * 所以这里把 onStep 转成事件推回去。
+   */
+  handle('maker:probe', async (siteUrl, opts) => {
+    const u = String(siteUrl || '').trim();
+    if (!u) throw new Error('请输入站点网址');
+    const url = /^https?:\/\//i.test(u) ? u : 'https://' + u;
+    const res = await maker.make(url, Object.assign({}, opts || {}, {
+      onStep: (s) => {
+        /* 有窗口就把进度推给渲染层；没有也不影响主流程 */
+        try { if (win && !win.isDestroyed()) win.webContents.send('maker:step', s); } catch (_) {}
+      },
+    }));
+    return res;
+  });
+
+  /**
+   * 把生成的书源直接导入书源库。
+   * 复用「从文本导入」那条路径（engine.normalizeSource + 去重），
+   * 保证手工导入和自动生成进库后的数据结构完全一致。
+   */
+  handle('maker:import', async (payload) => {
+    const one = payload && payload.source ? payload.source : payload;
+    if (!one) throw new Error('没有可导入的书源');
+    const list = engine.normalizeSource(typeof one === 'string' ? one : JSON.stringify(one));
+    if (!list.length) throw new Error('书源结构不完整，无法导入');
+    const idx = store.loadIndex();
+    if (!Array.isArray(idx.sources)) idx.sources = [];
+    const added = [];
+    for (const s of list) {
+      /* 同 URL 视为同一个站点的重复源，更新而不是新增 */
+      const dup = idx.sources.find((x) => String(x.url || '') === String(s.url || ''));
+      const row = Object.assign({}, s, {
+        id: (dup && dup.id) || ('src-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
+        addedAt: (dup && dup.addedAt) || Date.now(),
+        enabled: true,
+      });
+      if (dup) {
+        Object.assign(dup, row);
+        added.push({ name: row.name, updated: true });
+      } else {
+        idx.sources.push(row);
+        added.push({ name: row.name, updated: false });
+      }
+    }
+    store.saveIndex(idx);
+    return { added, sources: idx.sources };
+  });
+
+  /** 导出为 .json（Legado 兼容数组），落盘由渲染层选路径 */
+  handle('maker:export', async (payload) => {
+    const one = payload && payload.source ? payload.source : payload;
+    if (!one) throw new Error('没有可导出的书源');
+    const legado = maker.toLegado(one);
+    return { json: JSON.stringify([legado], null, 2), name: legado.bookSourceName || 'book-source' };
+  });
+
+  /* --- 书源 --- */
+  handle('source:parseFile', async (filePath) => {    if (!filePath) throw new Error('未选择文件');
     let buf;
     try {
       buf = fs.readFileSync(filePath);

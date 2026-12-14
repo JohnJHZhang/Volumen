@@ -20,14 +20,16 @@
    * 各面板的标题 / 描述统一由二级页头（#srcSubTitle / #srcSubDesc）渲染，
    * 面板内部不再重复写一遍，避免「顶栏标题 + 页头标题 + 卡片标题」三重重复。
    */
-  const PANELS = ['zlib', 'platform', 'new', 'export', 'bookmark', 'convert'];
+  const PANELS = ['zlib', 'platform', 'new', 'export', 'bookmark', 'convert', 'cleanup', 'maker'];
   const CARD_OF = {
     zlib: 'hubZlib', platform: 'hubPlatform', new: 'hubNew',
     export: 'hubExportSources', bookmark: 'hubBookmarks', convert: 'hubConvert',
+    cleanup: 'hubCleanup', maker: 'hubMaker',
   };
   const PANEL_SEL = {
     zlib: '#srcPanelZlib', platform: '#srcPanelImport', new: '#srcPanelNew',
     export: '#srcPanelExport', bookmark: '#srcPanelBookmark', convert: '#srcPanelConvert',
+    cleanup: '#srcPanelCleanup', maker: '#srcPanelMaker',
   };
   /** 每个模块在二级页上要显示的标题与描述（用 i18n key） */
   const META = {
@@ -37,6 +39,8 @@
     export: { title: 'src.export.sources', desc: 'src.export.sourcesDesc' },
     bookmark: { title: 'src.bookmark.title', desc: 'src.bookmark.desc' },
     convert: { title: 'src.convert.title', desc: 'src.convert.desc' },
+    cleanup: { title: 'src.cleanup.title', desc: 'src.cleanup.desc', meta: 'src.cleanup.meta' },
+    maker: { title: 'src.maker.title', desc: 'src.maker.desc', meta: 'src.maker.meta' },
   };
 
   function panelEl(name) {
@@ -80,10 +84,21 @@
     if (descEl) descEl.textContent = meta ? t(meta.desc) : '';
     const vt = $('#viewTitle');
     if (vt) vt.textContent = meta ? t(meta.title) : t('src.title');
+    /*
+     * v1.15.0（#3/#4）：页头副标题也得跟着换。
+     * 原来只有 SRC.showPane 会写 #viewMeta，所以从书源列表点进「替换和净化规则」
+     * 会残留「共 0 个书源 · 0 个启用中」——明明是净化规则页，副标题却在报书源数。
+     * 反过来也必须清空：从「一键制作书源」退回一级页，副标题会一直挂着
+     * 「探测结果可直接导出或导入」。所以没声明 meta 就写空串，让视图干净。
+     */
+    const vm = $('#viewMeta');
+    if (vm && sub) vm.textContent = meta && meta.meta ? t(meta.meta) : '';
 
     if (sub === 'export') renderExport();
     if (sub === 'bookmark') renderBookmarks();
     if (sub === 'convert') renderConvert();
+    if (sub === 'cleanup') renderCleanup();
+    if (sub === 'maker') renderMaker();
     /* v1.9.0（#6）：导入面板进入时清空上次的残留子面板 */
     if (sub === 'new') {
       ['#srcPanelPreview', '#srcPanelUrl', '#srcPanelPaste'].forEach((s) => {
@@ -296,6 +311,354 @@
     UI.toast(t('src.convert.summary', { ok, n: cvState.results.length }));
   }
 
+  /* ---------------- v1.15.0（#3）替换与净化规则 ---------------- */
+
+  /*
+   * 规则存在 settings.cleanupRules（见 state.js 的 DEFAULT_SETTINGS），
+   * 由主进程在「读章节」时即时套用 —— 所以这里改完立刻 S.saveSettings()，
+   * 下一次翻页就是新结果，不需要重启，也不需要整库重算。
+   */
+  function cleanupRules() {
+    if (!Array.isArray(S.state.settings.cleanupRules)) S.state.settings.cleanupRules = [];
+    return S.state.settings.cleanupRules;
+  }
+
+  function renderCleanup() {
+    const list = $('#clList');
+    const cnt = $('#clCount');
+    const hubCnt = $('#hubCleanupCount');
+    const master = $('#clMaster');
+    const rules = cleanupRules();
+    if (cnt) cnt.textContent = t('src.cleanup.count', { n: rules.length });
+    if (hubCnt) hubCnt.textContent = rules.length;
+    if (master) master.classList.toggle('on', S.state.settings.cleanupEnabled !== false);
+    fillCleanupBooks();
+    if (!list) return;
+    if (!rules.length) {
+      list.innerHTML = `<div class="empty empty-slim">
+        <h3>${esc(t('src.cleanup.empty'))}</h3>
+        <p>${esc(t('src.cleanup.emptyDesc'))}</p></div>`;
+      return;
+    }
+    list.innerHTML = rules.map((r, i) => `
+      <div class="cl-item${r.enabled === false ? ' off' : ''}" data-i="${i}">
+        <div class="switch${r.enabled === false ? '' : ' on'}" data-clact="toggle"></div>
+        <div class="cl-main">
+          <div class="cl-t">${esc(r.name || r.pattern)}</div>
+          <div class="cl-p">
+            <code>${esc(String(r.pattern).slice(0, 90))}</code>
+            ${r.replacement ? `<span class="cl-arrow">→</span><code>${esc(String(r.replacement).slice(0, 40))}</code>` : `<span class="cl-del">${esc(t('src.cleanup.remove'))}</span>`}
+          </div>
+          <div class="cl-m">
+            <span class="chip">${esc(t(r.regex ? 'src.cleanup.regex' : 'src.cleanup.literal'))}</span>
+            <span class="chip">${esc(t(r.scope === 'text' ? 'src.cleanup.scopeText' : 'src.cleanup.scopeLine'))}</span>
+          </div>
+        </div>
+        <div class="cl-side">
+          <button class="icon-btn" data-clact="edit" title="${esc(t('src.cleanup.editOne'))}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+          </button>
+          <button class="icon-btn" data-clact="del" title="${esc(t('src.cleanup.delOne'))}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M9.5 7V4.8h5V7M7 7l.8 12.2h8.4L17 7"/></svg>
+          </button>
+        </div>
+      </div>`).join('');
+  }
+
+  /** 试运行的下拉：只列有本地正文的书（没正文跑不了规则） */
+  function fillCleanupBooks() {
+    const sel = $('#clTestBook');
+    if (!sel) return;
+    const cur = sel.value;
+    const books = S.books().filter((b) => b.format !== 'NET' || b.filePath);
+    if (!books.length) {
+      sel.innerHTML = `<option value="">${esc(t('src.cleanup.noBook'))}</option>`;
+      return;
+    }
+    sel.innerHTML = books.map((b) =>
+      `<option value="${esc(b.id)}">${esc(b.title || t('nav.untitled'))}</option>`).join('');
+    if (cur && books.some((b) => b.id === cur)) sel.value = cur;
+  }
+
+  /** 幂等追加；返回 {added, dup} */
+  function addCleanupRules(incoming) {
+    const rules = cleanupRules();
+    const seen = new Set(rules.map((r) => r.id));
+    let added = 0, dup = 0;
+    for (const r of incoming || []) {
+      if (!r || !r.pattern) continue;
+      if (seen.has(r.id)) { dup += 1; continue; }
+      seen.add(r.id);
+      rules.push(r);
+      added += 1;
+    }
+    if (added) S.saveSettings();
+    renderCleanup();
+    return { added, dup };
+  }
+
+  async function importCleanupFile() {
+    const files = await window.folio.pickFiles({
+      title: t('src.cleanup.fromFile'),
+      filters: [{ name: 'Rules', extensions: ['json', 'txt', 'conf', 'csv'] }],
+    });
+    if (!files || !files.length) return;
+    const r = await window.folio.cleanupParseFile(files[0]);
+    if (!r.ok) { UI.toast(t('msg.err', { msg: r.error }), 'err'); return; }
+    const d = r.data || {};
+    const n = addCleanupRules(d.rules);
+    if (d.errors && d.errors.length) UI.toast(d.errors[0], 'err');
+    UI.toast(t('src.cleanup.imported', { n: n.added, dup: n.dup }));
+  }
+
+  async function importCleanupUrl() {
+    const row = $('#clUrlRow');
+    const inp = $('#clUrlInput');
+    if (!row || !inp) return;
+    if (row.classList.contains('hide')) {
+      row.classList.remove('hide');
+      inp.focus();
+      return;
+    }
+    const url = String(inp.value || '').trim();
+    if (!url) { UI.toast(t('src.cleanup.needUrl'), 'err'); return; }
+    UI.toast(t('src.cleanup.fetching'));
+    const r = await window.folio.cleanupParseUrl(url);
+    if (!r.ok) { UI.toast(t('msg.err', { msg: r.error }), 'err'); return; }
+    const d = r.data || {};
+    const n = addCleanupRules(d.rules);
+    if (!n.added && !n.dup) { UI.toast(t('src.cleanup.noneFound'), 'err'); return; }
+    row.classList.add('hide');
+    inp.value = '';
+    UI.toast(t('src.cleanup.imported', { n: n.added, dup: n.dup }));
+  }
+
+  async function importCleanupPaste() {
+    const box = $('#clPasteRow');
+    const area = $('#clPasteArea');
+    if (!box || !area) return;
+    if (box.classList.contains('hide')) { box.classList.remove('hide'); area.focus(); return; }
+    const txt = String(area.value || '').trim();
+    if (!txt) { UI.toast(t('src.cleanup.needContent'), 'err'); return; }
+    const r = await window.folio.cleanupParseText(txt);
+    if (!r.ok) { UI.toast(t('msg.err', { msg: r.error }), 'err'); return; }
+    const d = r.data || {};
+    const n = addCleanupRules(d.rules);
+    if (!n.added && !n.dup) { UI.toast(t('src.cleanup.noneFound'), 'err'); return; }
+    box.classList.add('hide');
+    area.value = '';
+    UI.toast(t('src.cleanup.imported', { n: n.added, dup: n.dup }));
+  }
+
+  /** 新增 / 编辑一条规则：用两行 prompt 收 pattern 与 replacement */
+  async function editCleanupRule(i) {
+    const rules = cleanupRules();
+    const cur = i >= 0 ? rules[i] : null;
+    const pattern = await UI.prompt(
+      t(cur ? 'src.cleanup.edit' : 'src.cleanup.add'),
+      cur ? cur.pattern : '',
+      t('src.cleanup.patternHint'));
+    if (pattern == null) return;
+    if (!String(pattern).trim()) { UI.toast(t('src.cleanup.needPattern'), 'err'); return; }
+    const replacement = await UI.prompt(
+      t('src.cleanup.replacement'),
+      cur ? cur.replacement : '',
+      t('src.cleanup.replacementHint'));
+    if (replacement == null) return;
+    /* 以 / 开头并以 /flags 结尾的当作正则，与 lib/cleanup.js 的推断保持一致 */
+    const looksRe = /^\/.+\/[gimsuy]*$/.test(String(pattern).trim());
+    let pat = String(pattern).trim(), rep = String(replacement), flags = 'g';
+    if (looksRe) {
+      const m = /^\/(.+)\/([gimsuy]*)$/.exec(pat);
+      if (m) { pat = m[1]; rep = rep.replace(/^\//, '').replace(/\/[gimsuy]*$/, '') || rep; flags = m[2] || 'g'; }
+    }
+    const row = {
+      id: cur ? cur.id : '',
+      name: String(pat).slice(0, 24),
+      pattern: pat,
+      replacement: rep,
+      regex: looksRe,
+      scope: looksRe && /\\n|\\r/.test(pat) ? 'text' : 'line',
+      enabled: cur ? cur.enabled !== false : true,
+    };
+    /* 走主进程统一规范化（含 id 生成与正则可编译性校验），避免两处逻辑漂移 */
+    const parsed = await window.folio.cleanupParseText(JSON.stringify([row]));
+    const one = parsed.ok && parsed.data.rules[0];
+    if (!one) { UI.toast(t('msg.err', { msg: (parsed.data && parsed.data.errors[0]) || 'invalid' }), 'err'); return; }
+    if (i >= 0) rules[i] = Object.assign({}, one, { id: cur.id || one.id });
+    else rules.push(one);
+    S.saveSettings();
+    renderCleanup();
+  }
+
+  async function testCleanup() {
+    const out = $('#clTestOut');
+    const sel = $('#clTestBook');
+    if (!out || !sel) return;
+    const bookId = sel.value;
+    if (!bookId) { UI.toast(t('src.cleanup.noBook'), 'err'); return; }
+    out.classList.remove('hide');
+    out.innerHTML = `<div class="cl-testing"><span class="spinner"></span>${esc(t('src.cleanup.testing'))}</div>`;
+    /*
+     * 一次调用拿全部统计（cleanupTestAll），再取一次原文用于对照展示。
+     * 之前写成「先取原文、再取净化后」，两次都传了空 pattern 占位，
+     * 结果右边那栏显示的其实是「应用了一条空规则」的原文 —— 看起来像规则没生效。
+     */
+    const [r, raw, cleaned] = await Promise.all([
+      window.folio.cleanupTestAll(bookId, cleanupRules(), 0),
+      /* 传一条永不命中的规则，只为拿到未净化的原文（beforeText） */
+      window.folio.cleanupTest(
+        bookId, { pattern: '\u0000\u0000never', replacement: '', regex: false, enabled: true, scope: 'line' }, 0),
+      /* 净化后就是正常的读章节口子，走的是主进程里同一套规则 */
+      window.folio.bookChapter(bookId, 0),
+    ]);
+    if (!r.ok) {
+      out.innerHTML = `<div class="cl-testing err">${esc(r.error || '')}</div>`;
+      return;
+    }
+    const d = r.data;
+    const hits = d.hits || [];
+    const hit = hits.filter((h) => h.hits > 0).length;
+    const saved = d.beforeLen - d.afterLen;
+    const before = (raw.ok && raw.data && raw.data.beforeText) || '';
+    const after = (cleaned.ok && cleaned.data && cleaned.data.text) || '';
+
+    out.innerHTML = `
+      <div class="cl-test-head">
+        <b>${esc(d.title || '')}</b>
+        <span class="chip">${esc(t('src.cleanup.charBefore', { n: d.beforeLen }))}</span>
+        <span class="chip accent">${esc(t('src.cleanup.charAfter', { n: d.afterLen }))}</span>
+        <span class="chip">${esc(t('src.cleanup.hitRules', { n: hit }))}</span>
+        ${saved > 0 ? `<span class="chip ok">−${saved}</span>` : ''}
+      </div>
+      <div class="cl-test-cols">
+        <div><div class="cl-cc">${esc(t('src.cleanup.before'))}</div><pre id="clBefore"></pre></div>
+        <div><div class="cl-cc">${esc(t('src.cleanup.after'))}</div><pre id="clAfter"></pre></div>
+      </div>`;
+    /* 用 textContent 写入，避免正文里的标签被当 HTML 解析 */
+    const pb = out.querySelector('#clBefore');
+    const pa = out.querySelector('#clAfter');
+    if (pb) pb.textContent = before.slice(0, 800);
+    if (pa) pa.textContent = after.slice(0, 800);
+  }
+
+  /* ---------------- v1.15.0（#4）一键制作书源 ---------------- */
+
+  const mkState = { busy: false, result: null, unsub: null, steps: [] };
+
+  function renderMaker() {
+    /* 进去时把上次的结果留着（同一会话内换了页面回来还能接着导出） */
+    if (mkState.result) paintMakerResult(mkState.result);
+    paintMakerSteps(mkState.steps);
+  }
+
+  function paintMakerSteps(steps) {
+    const box = $('#mkSteps');
+    if (!box) return;
+    if (!steps || !steps.length) { box.innerHTML = ''; return; }
+    box.innerHTML = steps.map((s) => `
+      <div class="mk-step ${s.ok ? 'ok' : 'err'}">
+        <span class="mk-dot"></span>
+        <span class="mk-n">${esc(s.name)}</span>
+        <span class="mk-d">${esc(s.detail || '')}</span>
+      </div>`).join('');
+  }
+
+  function paintMakerResult(res) {
+    const box = $('#mkResult');
+    if (!box || !res) return;
+    box.classList.remove('hide');
+    const nm = $('#mkResName');
+    const sc = $('#mkResScore');
+    const note = $('#mkResNote');
+    const json = $('#mkJson');
+    const src = (res.source) || {};
+    if (nm) nm.textContent = src.bookSourceName || '—';
+    if (sc) sc.textContent = (res.complete ? t('src.maker.complete') : t('src.maker.partial')) + ' · ' + (res.score || 0);
+    if (note) note.textContent = res.note || '';
+    if (json) json.textContent = JSON.stringify(res.legacy || res.source || {}, null, 2);
+    ['#mkExport', '#mkImport'].forEach((s) => {
+      const b = $(s);
+      if (b) b.disabled = false;
+    });
+  }
+
+  async function runMaker() {
+    if (mkState.busy) return;
+    const urlEl = $('#mkUrl');
+    const kwEl = $('#mkKw');
+    const url = String((urlEl && urlEl.value) || '').trim();
+    if (!url) { UI.toast(t('src.maker.needUrl'), 'err'); return; }
+    const go = $('#mkGo');
+    mkState.busy = true;
+    mkState.steps = [];
+    mkState.result = null;
+    const resBox = $('#mkResult');
+    if (resBox) resBox.classList.add('hide');
+    if (go) { go.disabled = true; go.textContent = t('src.maker.probing'); }
+    paintMakerSteps([{ name: t('src.maker.start'), ok: true, detail: url }]);
+
+    /* 分步进度由主进程推事件；不依赖它也能跑完（最终结果一次返回） */
+    if (mkState.unsub) { try { mkState.unsub(); } catch (_) {} }
+    mkState.unsub = window.folio.onMakerStep((s) => {
+      mkState.steps.push(s);
+      paintMakerSteps(mkState.steps);
+    });
+
+    try {
+      const r = await window.folio.makerProbe(url, { keyword: String((kwEl && kwEl.value) || '').trim() });
+      if (!r.ok) {
+        UI.toast(t('msg.err', { msg: r.error }), 'err');
+        mkState.steps.push({ name: t('src.maker.failed'), ok: false, detail: r.error || '' });
+        paintMakerSteps(mkState.steps);
+        return;
+      }
+      mkState.result = r.data;
+      mkState.steps = (r.data && r.data.steps) || mkState.steps;
+      paintMakerSteps(mkState.steps);
+      paintMakerResult(r.data);
+      UI.toast(t('src.maker.done', { name: (r.data.source && r.data.source.bookSourceName) || '' }));
+    } catch (e) {
+      UI.toast(t('msg.err', { msg: String(e && e.message || e) }), 'err');
+    } finally {
+      mkState.busy = false;
+      if (go) { go.disabled = false; go.textContent = t('src.maker.go'); }
+    }
+  }
+
+  async function importMade() {
+    if (!mkState.result) return;
+    const r = await window.folio.makerImport(mkState.result);
+    if (!r.ok) { UI.toast(t('msg.err', { msg: r.error }), 'err'); return; }
+    /*
+     * 主进程已直接写进 index.json。渲染层的 S.state.index.sources 还是旧的，
+     * 必须把新数组灌回去并重绘，否则「已导入书源」里看不到刚生成的源，
+     * 用户会以为导入失败而重复点。
+     */
+    if (r.data && Array.isArray(r.data.sources)) {
+      S.state.index.sources = r.data.sources;
+      try { S.saveSettings(); } catch (_) {}
+    }
+    const a = (r.data && r.data.added && r.data.added[0]) || {};
+    App.refreshCounts();
+    UI.toast(t(a.updated ? 'src.maker.importedUpd' : 'src.maker.imported', { name: a.name || '' }));
+  }
+
+  async function exportMade() {
+    if (!mkState.result) return;
+    const r = await window.folio.makerExport(mkState.result);
+    if (!r.ok) { UI.toast(t('msg.err', { msg: r.error }), 'err'); return; }
+    const target = await window.folio.saveFile({
+      title: t('src.maker.export'),
+      defaultPath: (r.data.name || 'book-source') + '.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (!target) return;
+    const w = await window.folio.exportText(target, r.data.json);
+    if (w.ok) UI.toast(t('src.export.done', { n: 1, path: target.split(/[\\/]/).pop() }));
+    else UI.toast(t('msg.err', { msg: w.error }), 'err');
+  }
+
   /* ---------------- 初始化 ---------------- */
 
   TOOLS.init = function () {
@@ -307,6 +670,71 @@
     $('#hubExportSources') && $('#hubExportSources').addEventListener('click', () => showPanel('export'));
     $('#hubBookmarks') && $('#hubBookmarks').addEventListener('click', () => showPanel('bookmark'));
     $('#hubConvert') && $('#hubConvert').addEventListener('click', () => showPanel('convert'));
+    /* v1.15.0（#3/#4）：两个新二级模块 */
+    $('#hubCleanup') && $('#hubCleanup').addEventListener('click', () => showPanel('cleanup'));
+    $('#hubMaker') && $('#hubMaker').addEventListener('click', () => showPanel('maker'));
+
+    /* ---- 替换和净化规则 ---- */
+    const clMaster = $('#clMaster');
+    if (clMaster) {
+      clMaster.addEventListener('click', () => {
+        S.state.settings.cleanupEnabled = S.state.settings.cleanupEnabled === false;
+        S.saveSettings();
+        renderCleanup();
+        UI.toast(t(S.state.settings.cleanupEnabled ? 'src.cleanup.masterOn' : 'src.cleanup.masterOff'));
+      });
+    }
+    const bindIf = (sel, ev, fn) => { const n = $(sel); if (n) n.addEventListener(ev, fn); };
+    bindIf('#clImportFile', 'click', importCleanupFile);
+    bindIf('#clImportUrl', 'click', importCleanupUrl);
+    bindIf('#clUrlGo', 'click', importCleanupUrl);
+    bindIf('#clUrlCancel', 'click', () => { const r = $('#clUrlRow'); if (r) r.classList.add('hide'); });
+    bindIf('#clImportPaste', 'click', importCleanupPaste);
+    bindIf('#clPasteGo', 'click', importCleanupPaste);
+    bindIf('#clPasteCancel', 'click', () => { const r = $('#clPasteRow'); if (r) r.classList.add('hide'); });
+    bindIf('#clAdd', 'click', () => editCleanupRule(-1));
+    bindIf('#clTestGo', 'click', testCleanup);
+    bindIf('#clClearAll', 'click', async () => {
+      const n = cleanupRules().length;
+      if (!n) return;
+      const yes = await UI.confirm(t('src.cleanup.clearConfirm', { n }), { title: t('src.cleanup.clearAll') });
+      if (!yes) return;
+      S.state.settings.cleanupRules = [];
+      S.saveSettings();
+      renderCleanup();
+      UI.toast(t('src.cleanup.cleared', { n }));
+    });
+
+    /* 规则行的开关 / 编辑 / 删除：事件委托到列表容器 */
+    const clList = $('#clList');
+    if (clList) {
+      clList.addEventListener('click', async (e) => {
+        const item = e.target.closest('.cl-item');
+        if (!item) return;
+        const i = Number(item.dataset.i);
+        const act = e.target.closest('[data-clact]');
+        if (!act) return;
+        const rules = cleanupRules();
+        const r = rules[i];
+        if (!r) return;
+        const kind = act.dataset.clact;
+        if (kind === 'toggle') {
+          r.enabled = r.enabled === false;
+          S.saveSettings();
+          renderCleanup();
+          return;
+        }
+        if (kind === 'edit') { await editCleanupRule(i); return; }
+        if (kind === 'del') { rules.splice(i, 1); S.saveSettings(); renderCleanup(); return; }
+      });
+    }
+
+    /* ---- 一键制作书源 ---- */
+    bindIf('#mkGo', 'click', runMaker);
+    bindIf('#mkImport', 'click', importMade);
+    bindIf('#mkExport', 'click', exportMade);
+    const mkUrl = $('#mkUrl');
+    if (mkUrl) mkUrl.addEventListener('keydown', (e) => { if (e.key === 'Enter') runMaker(); });
 
     /* 二级页统一返回按钮 */
     const subBack = $('#srcSubBack');

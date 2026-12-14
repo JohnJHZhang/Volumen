@@ -77,9 +77,21 @@ contextBridge.exposeInMainWorld('folio', {
   onSearchBatch: (cb) => on('source:searchBatch', cb),
   onProbeProgress: (cb) => on('source:probeProgress', cb),
 
+  // v1.15.0（#3）：替换与净化规则
+  cleanupParseFile: (p) => invoke('cleanup:parseFile', p),
+  cleanupParseUrl: (u) => invoke('cleanup:parseUrl', u),
+  cleanupParseText: (t) => invoke('cleanup:parseText', t),
+  cleanupTest: (bookId, rule, idx) => invoke('cleanup:test', bookId, rule, idx),
+  cleanupTestAll: (bookId, rules, idx) => invoke('cleanup:testAll', bookId, rules, idx),
+
+  // v1.15.0（#4）：一键制作书源
+  makerProbe: (url, opts) => invoke('maker:probe', url, opts),
+  makerImport: (payload) => invoke('maker:import', payload),
+  makerExport: (payload) => invoke('maker:export', payload),
+  onMakerStep: (cb) => on('maker:step', cb),
+
   // 壁纸
-  importWallpaper: (p) => invoke('wallpaper:import', p),
-  readWallpaper: (p) => invoke('wallpaper:read', p),
+  importWallpaper: (p) => invoke('wallpaper:import', p),  readWallpaper: (p) => invoke('wallpaper:read', p),
   /* v1.14.0（#1）：移除壁纸时要真的删文件，不能只改设置 */
   removeWallpaper: (rel) => invoke('wallpaper:remove', rel),
 

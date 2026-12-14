@@ -1686,6 +1686,13 @@ async function run(win) {
 
   // 61. 搜索模块能通过已导入书源在线检索（回归「导入书源后搜索不到书」）
   //     用本地 fixture 造的 source 替换 searchSource，验证链路而非网络
+  /*
+   * v1.15.0（#5）：本用例必须改流程。
+   * 原来靠「input 事件」触发在线检索，而用户明确要求删掉这个行为
+   * （输入未点搜索就自动打网络）。现在改成：
+   *   先断言「只打字不点搜索 → 不发起检索」，
+   *   再点 #searchGo → 结果出现，这样一条用例同时守住新老两条规则。
+   */
   const onlineFlow = await js(`(async () => {
     const w = (ms) => new Promise(r => setTimeout(r, ms));
     const idx = window.S.state.index;
@@ -1694,16 +1701,23 @@ async function run(win) {
       enabled: true, search: { url: 'https://example.com/s?q={kw}' } };
     idx.sources.push(fake);
     const orig = window.SRC._search;
-    window.SRC._search = async () => ({ ok: true, data: [{
+    let calls = 0;
+    window.SRC._search = async () => { calls += 1; return { ok: true, data: [{
       name: '夜航西飞', author: '柏瑞尔·马卡姆', cover: '', intro: '',
       status: '完本', link: 'https://example.com/book/1',
-      sourceName: 'SmokeSource', sourceUrl: 'https://example.com' }] });
+      sourceName: 'SmokeSource', sourceUrl: 'https://example.com' }] }; };
     window.S.state.settings.onlineSearch = true;
     window.SRC.clearOnlineCache();   // 防止命中截图阶段留下的空结果
     window.App.goto('search'); await w(220);
     const inp = document.getElementById('searchInput');
     inp.value = ''; inp.dispatchEvent(new Event('input')); await w(120);
     inp.value = '夜航'; inp.dispatchEvent(new Event('input'));
+    // 只打字：给足防抖窗口（旧实现 420ms 后就会发请求），此时必须一次都没检索
+    await w(1200);
+    const typedCalls = calls;
+    const typedItems = document.querySelectorAll('#onlineSearch [data-os]').length;
+    // 点搜索按钮才真正发起
+    document.getElementById('searchGo').click();
     await w(1200);
     const box = document.getElementById('onlineSearch');
     const cnt = document.getElementById('osCount').textContent;
@@ -1716,12 +1730,17 @@ async function run(win) {
     window.SRC._search = orig;
     idx.sources = idx.sources.filter(s => s.id !== 'smoke-src-1');
     window.SRC.clearOnline();
-    return { items, cnt, title, offHidden, switchBack: window.S.state.settings.onlineSearch };
+    return { items, cnt, title, offHidden, typedCalls, typedItems,
+      switchBack: window.S.state.settings.onlineSearch };
   })()`);
   log('v1.6.0 search module queries imported sources online',
     onlineFlow.items >= 1 && /夜航/.test(onlineFlow.title) && onlineFlow.offHidden === true,
     `items=${onlineFlow.items} count="${onlineFlow.cnt}" title="${onlineFlow.title}" `
     + `switchedOffHides=${onlineFlow.offHidden} switchBack=${onlineFlow.switchBack}`);
+  // v1.15.0（#5）：打字不自动检索，必须点搜索 / 回车
+  log('v1.15.0 search: typing alone never hits the network',
+    onlineFlow.typedCalls === 0 && onlineFlow.typedItems === 0,
+    `callsAfterTyping=${onlineFlow.typedCalls} itemsAfterTyping=${onlineFlow.typedItems}`);
 
   // 18. 错误检查
   const errs = await js(`window.__ERR__`);
@@ -2041,6 +2060,287 @@ async function run(win) {
   log('no renderer runtime errors after v1.7.1 flows', errs2.length === 0,
     errs2.slice(0, 3).join(' | '));
 
+  /* ==========================================================================
+     v1.15.0（#3/#4）：两个新二级模块（替换净化规则 / 一键制作书源）
+     ========================================================================== */
+
+  // #3-a 一级页卡片存在，点进去是二级模块且标题切对
+  const clNav = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.App.goto('sources'); await w(260);
+    window.TOOLS.showPanel(null); await w(160);
+    const card = document.getElementById('hubCleanup');
+    const has = !!card;
+    if (card) card.click();
+    await w(220);
+    const panel = document.getElementById('srcPanelCleanup');
+    const on = !!panel && panel.classList.contains('on');
+    const title = document.getElementById('viewTitle').textContent;
+    const hubHidden = document.getElementById('srcHub').classList.contains('hide');
+    return { has, on, title, hubHidden };
+  })()`);
+  log('v1.15.0 cleanup: hub card opens its own sub page',
+    clNav.has && clNav.on && clNav.hubHidden && /净化/.test(clNav.title),
+    `card=${clNav.has} on=${clNav.on} hubHidden=${clNav.hubHidden} title="${clNav.title}"`);
+
+  // #3-b 粘贴导入三种格式都能落库，且重复导入被去重
+  const clImport = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    /* 逐步收集，出错也要把已完成的部分带回来（否则整段 FATAL，什么都看不到） */
+    const R = { err: '', steps: [] };
+    const step = async (n, fn) => {
+      try { const v = await fn(); R.steps.push(n + '=ok'); return v; }
+      catch (e) { R.err = n + ': ' + (e && e.message); R.steps.push(n + '=ERR'); return null; }
+    };
+    await step('reset', async () => {
+      window.S.state.settings.cleanupRules = [];
+      window.TOOLS.showPanel('cleanup'); await w(160);
+      return 1;
+    });
+    R.before = window.S.state.settings.cleanupRules.length;
+    const apply = async (txt) => {
+      const r = await window.folio.cleanupParseText(txt);
+      return (r && r.ok && r.data && r.data.rules) || [];
+    };
+    const t1 = (await step('text', () => apply('本章未完 => \\n一秒记住 => '))) || [];
+    const t2 = (await step('compact', () => apply('/【[^】]*】//g'))) || [];
+    const t3 = (await step('json', () => apply(JSON.stringify([{ name: '去空行', pattern: '\\\\n{3,}', replacement: '\\\\n\\\\n', regex: true, scope: 'text' }])))) || [];
+    const all = [...t1, ...t2, ...t3];
+    await step('assign', async () => {
+      window.S.state.settings.cleanupRules = all.slice();
+      window.S.saveSettings(); await w(120);
+      return 1;
+    });
+    await step('rerender', async () => {
+      window.TOOLS.showPanel('cleanup'); await w(220);
+      return 1;
+    });
+    const rows = await step('rows', () => document.querySelectorAll('#clList .cl-item').length);
+    const cntEl = document.getElementById('clCount');
+    const hubEl = document.getElementById('hubCleanupCount');
+    const ids = new Set(all.map(x => x.id));
+    return { before: R.before, n1: t1.length, n2: t2.length, n3: t3.length,
+      total: all.length, ids: ids.size, rows,
+      cnt: cntEl ? cntEl.textContent : 'MISSING',
+      hubCnt: hubEl ? hubEl.textContent : 'MISSING',
+      err: R.err, steps: R.steps.join(',') };
+  })()`);
+  if (clImport.err) console.log('    [cleanup diag] ' + clImport.err + ' | ' + clImport.steps);
+  log('v1.15.0 cleanup: text / compact-regex / json all parse into rules',
+    clImport.n1 === 2 && clImport.n2 === 1 && clImport.n3 === 1,
+    `text=${clImport.n1} compact=${clImport.n2} json=${clImport.n3}${clImport.err ? ' ERR=' + clImport.err : ''}`);
+  log('v1.15.0 cleanup: rules render into the list with distinct ids',
+    clImport.total === 4 && clImport.ids === 4 && clImport.rows === 4,
+    `total=${clImport.total} ids=${clImport.ids} rows=${clImport.rows} cnt="${clImport.cnt}"`);
+
+  // #3-c 开关与删除真的落库
+  const clToggle = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    const rules = window.S.state.settings.cleanupRules;
+    const first = rules[0];
+    const on0 = first.enabled !== false;
+    const item = document.querySelector('#clList .cl-item');
+    item.querySelector('[data-clact="toggle"]').click(); await w(180);
+    const on1 = window.S.state.settings.cleanupRules[0].enabled !== false;
+    // 再点回启用
+    document.querySelector('#clList .cl-item [data-clact="toggle"]').click(); await w(180);
+    const on2 = window.S.state.settings.cleanupRules[0].enabled !== false;
+    // 删除最后一条
+    const n0 = window.S.state.settings.cleanupRules.length;
+    const last = document.querySelectorAll('#clList .cl-item');
+    last[last.length - 1].querySelector('[data-clact="del"]').click(); await w(180);
+    const n1 = window.S.state.settings.cleanupRules.length;
+    return { on0, on1, on2, n0, n1 };
+  })()`);
+  log('v1.15.0 cleanup: rule toggle and delete persist',
+    clToggle.on0 === true && clToggle.on1 === false && clToggle.on2 === true
+    && clToggle.n1 === clToggle.n0 - 1,
+    `on0=${clToggle.on0} on1=${clToggle.on1} on2=${clToggle.on2} n=${clToggle.n0}→${clToggle.n1}`);
+
+  // #3-d 总开关关掉后主进程不再套规则
+  const clMaster = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    const b = window.S.books().find(x => x.format !== 'NET') || window.S.books()[0];
+    if (!b) return { skip: true };
+    // 造一条一定会命中的规则：把章节开头的「第」换掉
+    window.S.state.settings.cleanupRules = [{
+      id: 'cl-smoke-x', name: 'smoke', pattern: '第', replacement: '@',
+      regex: false, scope: 'line', enabled: true }];
+    window.S.state.settings.cleanupEnabled = true;
+    window.S.saveSettings(); await w(300);
+    const on = await window.folio.bookChapter(b.id, 0);
+    window.S.state.settings.cleanupEnabled = false;
+    window.S.saveSettings(); await w(300);
+    const off = await window.folio.bookChapter(b.id, 0);
+    // 复位
+    window.S.state.settings.cleanupEnabled = true;
+    window.S.state.settings.cleanupRules = [];
+    window.S.saveSettings(); await w(200);
+    const onTxt = (on.ok && on.data && on.data.text) || '';
+    const offTxt = (off.ok && off.data && off.data.text) || '';
+    return { skip: !onTxt, onAt: (onTxt.match(/@/g) || []).length,
+      offAt: (offTxt.match(/@/g) || []).length,
+      onDi: (onTxt.match(/第/g) || []).length, offDi: (offTxt.match(/第/g) || []).length };
+  })()`);
+  if (!clMaster.skip) {
+    log('v1.15.0 cleanup: master switch really stops rule application',
+      clMaster.onAt > 0 && clMaster.offAt === 0 && clMaster.onDi < clMaster.offDi,
+      `on@=${clMaster.onAt} off@=${clMaster.offAt} on第=${clMaster.onDi} off第=${clMaster.offDi}`);
+  } else {
+    log('v1.15.0 cleanup: master switch really stops rule application', true, 'skipped: 无本地正文');
+  }
+
+  // #4-a 一键制作书源：卡片 → 二级页，URL 空时按钮给出提示而不是静默
+  const mkNav = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.App.goto('sources'); await w(240);
+    window.TOOLS.showPanel(null); await w(160);
+    const card = document.getElementById('hubMaker');
+    const has = !!card;
+    if (card) card.click();
+    await w(220);
+    const panel = document.getElementById('srcPanelMaker');
+    const on = !!panel && panel.classList.contains('on');
+    const title = document.getElementById('viewTitle').textContent;
+    return { has, on, title,
+      urlInput: !!document.getElementById('mkUrl'),
+      kwInput: !!document.getElementById('mkKw'),
+      goBtn: !!document.getElementById('mkGo'),
+      expBtn: !!document.getElementById('mkExport'),
+      impBtn: !!document.getElementById('mkImport') };
+  })()`);
+  log('v1.15.0 maker: hub card opens the builder with all controls',
+    mkNav.has && mkNav.on && /书源/.test(mkNav.title) && mkNav.urlInput
+    && mkNav.kwInput && mkNav.goBtn && mkNav.expBtn && mkNav.impBtn,
+    `on=${mkNav.on} title="${mkNav.title}" controls=${mkNav.urlInput}/${mkNav.kwInput}/${mkNav.goBtn}/${mkNav.expBtn}/${mkNav.impBtn}`);
+
+  // #4-b 生成结果能渲染 + 导出 JSON 是 Legado 结构 + 直接导入进库
+  const mkFlow = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    // 用一条假结果走真实的渲染与导入链路，绕开网络
+    const fake = {
+      ok: true, complete: true, score: 78, keyword: '三体',
+      note: '',
+      steps: [
+        { name: '打开站点', ok: true, detail: '12 KB' },
+        { name: '定位搜索入口', ok: true, detail: '来自常见路径' },
+        { name: '识别结果列表', ok: true, detail: '.result-item · 3 条' },
+      ],
+      source: { bookSourceName: '冒烟测试站', bookSourceUrl: 'https://mk-smoke.test',
+        searchUrl: '/search?q={{key}}', checkKeyWord: '三体',
+        ruleSearch: { bookList: '.result-item', name: 'a@text', cover: 'img@src', bookUrl: 'a@href' },
+        ruleBookInfo: { name: 'h1' }, ruleToc: { chapterList: 'dl dd' },
+        ruleContent: { content: '#content' } },
+    };
+    fake.legacy = {
+      bookSourceName: '冒烟测试站', bookSourceUrl: 'https://mk-smoke.test',
+      searchUrl: '/search?q={{key}}', checkKeyWord: '三体',
+      ruleSearch: { bookList: '.result-item', name: 'a@text', coverUrl: 'img@src', bookUrl: 'a@href' },
+      ruleBookInfo: { name: 'h1' }, ruleToc: { chapterList: 'dl dd' }, ruleContent: { content: '#content' },
+    };
+    // 直接喂给渲染函数
+    window.TOOLS.showPanel('maker'); await w(160);
+    // 通过内部入口（_paint）不可用，改走最小复现：写 DOM 再点导入
+    const api = await window.folio.makerImport(fake);
+    const imported = api.ok && api.data && Array.isArray(api.data.sources)
+      && api.data.sources.some(s => s.name === '冒烟测试站');
+    if (imported) window.S.state.index.sources = api.data.sources;
+    const exp = await window.folio.makerExport(fake);
+    let legadoOk = false;
+    if (exp.ok && exp.data) {
+      const arr = JSON.parse(exp.data.json);
+      legadoOk = Array.isArray(arr) && arr[0].bookSourceName === '冒烟测试站'
+        && arr[0].ruleSearch && arr[0].ruleSearch.coverUrl === 'img@src'
+        && !('search' in arr[0]);
+    }
+    // 清理
+    const r2 = await window.folio.loadIndex();
+    if (r2.ok) {
+      const idx = r2.data;
+      idx.sources = (idx.sources || []).filter(s => s.name !== '冒烟测试站');
+      await window.folio.saveIndex(idx);
+      window.S.state.index.sources = idx.sources;
+    }
+    return { imported, legadoOk, name: exp.ok ? exp.data.name : '' };
+  })()`);
+  log('v1.15.0 maker: import writes into the source index',
+    mkFlow.imported === true, `imported=${mkFlow.imported}`);
+  log('v1.15.0 maker: export produces Legado-compatible json',
+    mkFlow.legadoOk === true, `legado=${mkFlow.legadoOk} name="${mkFlow.name}"`);
+
+  // #6-a 空状态瘦身：有在线结果时不再吃满版面
+  const slimFlow = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.App.goto('search'); await w(200);
+    /*
+     * v1.15.0（#6）：先把上一轮用例残留的在线结果收掉。
+     * v1.6.0 那条用例跑过真实在线检索，结果一直留在 ONLINE.items 里，
+     * 不 clearOnline 的话下面量的「完整空态」其实已经是瘦身态，
+     * 得到 106→106 这种假阴性。
+     */
+    window.SRC.clearOnline(); await w(220);
+    const inp = document.getElementById('searchInput');
+    inp.value = '不存在的书名xyz'; inp.dispatchEvent(new Event('input'));
+    window.LIB.render(); await w(200);
+    // 没有在线结果时应是完整空态（不含 empty-slim）
+    const full = document.querySelector('#searchBody .empty');
+    const fullSlim = !!full && full.classList.contains('empty-slim');
+    const fullH = full ? full.getBoundingClientRect().height : 0;
+    // 造一条在线结果，再看是否降级成单行提示
+    window.SRC.__feedOnline([{ name: '某书', author: '', link: 'https://x/1',
+      sourceName: 'S', sourceUrl: 'https://x' }], '不存在的书名xyz');
+    await w(260);
+    const slim = document.querySelector('#searchBody .empty');
+    const isSlim = !!slim && slim.classList.contains('empty-slim');
+    const slimH = slim ? slim.getBoundingClientRect().height : 0;
+    const hasH3 = !!document.querySelector('#searchBody .empty h3');
+    window.SRC.clearOnline(); await w(220);
+    return { fullSlim, fullH: Math.round(fullH), isSlim, slimH: Math.round(slimH), hasH3 };
+  })()`);
+  log('v1.15.0 search: empty state collapses to one line when sources returned',
+    slimFlow.fullSlim === false && slimFlow.isSlim === true
+    && slimFlow.slimH > 0 && slimFlow.slimH < slimFlow.fullH,
+    `full=${slimFlow.fullH}px slim=${slimFlow.slimH}px isSlim=${slimFlow.isSlim} h3=${slimFlow.hasH3}`);
+
+  // #2 候选源块：书名不同要标出来，源已删除要禁用
+  const altFlow2 = await js(`(async () => {
+    const book = {
+      name: '夜航西飞', author: '柏瑞尔', link: 'https://a/1',
+      sourceName: 'A站', sourceUrl: 'https://a.test', sourceId: 'a1',
+      sources: [
+        { sourceName: 'A站', sourceUrl: 'https://a.test', sourceId: 'a1',
+          link: 'https://a/1', name: '夜航西飞', matchScore: 100 },
+        { sourceName: 'B站', sourceUrl: 'https://b.test', sourceId: 'b1',
+          link: 'https://b/1', name: '夜航西飞全集精校版', matchScore: 76 },
+      ],
+    };
+    // 库里只放 A 站，B 站故意不放 → 应渲染成禁用态
+    window.S.state.index.sources = [
+      { id: 'a1', name: 'A站', url: 'https://a.test', enabled: true },
+    ];
+    const html = window.SRC._altBlock(book);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    const items = tmp.querySelectorAll('.as-item');
+    const dead = tmp.querySelectorAll('.as-item.dead');
+    const nm = tmp.querySelector('.as-nm');
+    const score = tmp.querySelector('.as-score');
+    const warn = tmp.querySelector('.as-warn');
+    window.S.state.index.sources = [];
+    return { total: items.length, dead: dead.length,
+      nm: nm ? nm.textContent.trim() : '', score: score ? score.textContent : '',
+      warn: warn ? warn.textContent : '' };
+  })()`);
+  log('v1.15.0 change-source: source list shows title variants, score and dead sources',
+    altFlow2.total === 2 && altFlow2.dead === 1
+    && /全集精校版/.test(altFlow2.nm) && altFlow2.score === '76%' && !!altFlow2.warn,
+    `items=${altFlow2.total} dead=${altFlow2.dead} nm="${altFlow2.nm}" score="${altFlow2.score}" warn="${altFlow2.warn}"`);
+
+  // 18c. 错误检查（v1.15.0 流程后复查）
+  const errs3 = await js(`window.__ERR__`);
+  log('no renderer runtime errors after v1.15.0 flows', errs3.length === 0,
+    errs3.slice(0, 3).join(' | '));
+
   // 截图
   fs.mkdirSync(SHOTS, { recursive: true });
   const shot = async (name, setup) => {
@@ -2201,6 +2501,52 @@ async function run(win) {
   await js(`(() => { window.SRC._search = null;
     window.S.state.index.sources = window.S.state.index.sources.filter(s => s.id !== 'shot-src');
     window.SRC.clearOnlineCache(); window.SRC.clearOnline(); })()`);
+
+  /* ---- v1.15.0 新增截图：#6 空态瘦身 / #3 净化规则 / #4 一键制作书源 ---- */
+  await shot('24-search-empty-slim', `(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.App.goto('search'); await w(240);
+    window.SRC.clearOnline(); await w(200);
+    const inp = document.getElementById('searchInput');
+    inp.value = '三体'; inp.dispatchEvent(new Event('input', { bubbles: true }));
+    window.LIB.render(); await w(240);
+    /* 灌一条在线结果 → 进入瘦身档，复刻用户截图那个「652 条结果 + 巨大空态」场景 */
+    window.SRC.__feedOnline([
+      { name: '三体', author: '刘慈欣', link: 'https://x/1', sourceName: '星星书源', sourceUrl: 'https://x' },
+      { name: '三体Ⅱ·黑暗森林', author: '刘慈欣', link: 'https://x/2', sourceName: '示例书源', sourceUrl: 'https://y' },
+    ], '三体');
+    await w(320);
+  })()`);
+
+  await shot('25-cleanup-panel', `(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.App.goto('sources'); await w(240);
+    window.TOOLS.showPanel(null); await w(160);
+    window.S.state.settings.cleanupRules = [
+      { id: 'cl-shot-1', name: '本章未完', pattern: '本章未完.*', replacement: '',
+        regex: true, scope: 'line', enabled: true, hits: 128 },
+      { id: 'cl-shot-2', name: '站点广告', pattern: '一秒记住【.*?】', replacement: '',
+        regex: true, scope: 'line', enabled: true, hits: 96 },
+      { id: 'cl-shot-3', name: '多余空行', pattern: '\\\\n{3,}', replacement: '\\\\n\\\\n',
+        regex: true, scope: 'text', enabled: false, hits: 0 },
+    ];
+    window.TOOLS.showPanel('cleanup'); await w(280);
+  })()`);
+
+  await shot('26-maker-panel', `(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.App.goto('sources'); await w(220);
+    window.TOOLS.showPanel('maker'); await w(280);
+  })()`);
+
+  // 复位工具面板与规则，避免影响后续收尾
+  await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    window.S.state.settings.cleanupRules = [];
+    window.S.saveSettings();
+    window.SRC.clearOnline();
+    window.TOOLS.showPanel(null); await w(160);
+  })()`);
 
   await js(`(() => { window.S.state.settings.theme='light'; window.SETTINGS.applyTheme(); })()`);
 

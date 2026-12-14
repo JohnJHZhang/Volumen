@@ -8,7 +8,7 @@
 
 整个应用**不依赖任何第三方运行时库**——EPUB 解析、ZIP 解包与打包、PDF 图像流提取、HTML 选择器引擎、编码嗅探、章节切分、MOBI 解析与格式转换、SMTP 客户端、WebDAV 客户端全部自研，安装包即开即用。它还内嵌了 6 款开源或免费商用字体，不依赖用户系统里装了什么字。
 
-- **当前版本**：1.14.0
+- **当前版本**：1.15.0
 - **支持平台**：macOS 11.0+（Apple Silicon / Intel）、Windows 10+（64 位）
 - **界面语言**：简体中文 · 繁體中文 · English · 한국어 · 日本語
 - **设计基调**：首页为 IT 遥测看板风格，内容页保持 Apple 简约风格
@@ -612,6 +612,24 @@ gh api -X PATCH repos/<owner>/<repo>/releases/assets/<id> -f name="Volumen-<vers
 | 9 | 修复 | 测试数据污染真实书库 | 测试模式在 `store.init` 前把 `userData` 切到 `tmp/volumen-test-<pid>` |
 | 10 | 修复 | 正式版仍留测试入口 | `whenReady` 内两个 `.devtools` 入口加 `!app.isPackaged` 前置 |
 | 11 | 安全 | 外部链接域名白名单 | `update:open` 只放行 `github.com` / `objects.githubusercontent.com` |
+
+---
+
+### 37. v1.15.0 变更速览
+
+| # | 类型 | 项目 | 详情 |
+| --- | --- | --- | --- |
+| 1 | 修复 | 探测词取错（书源检测失效） | `probeSource()` 原用「书源名前 4 字」，改为 6 候选词按序尝试，`checkKeyWord` 优先 |
+| 2 | 修复 | `normalizeSource` 丢字段 | 白名单补 `checkKeyWord` / `bookUrlPattern` / `enabledExplore` / `exploreUrl` / `type` |
+| 3 | 修复 | 73 组重名书源反查错配 | `makeItem` 打 `sourceId`/`sourceKey`，反查统一走 `resolveSource()`（id → URL+名 → 名），73/73 精确 |
+| 4 | 修复 | 失败提示混为一谈 | 分记 `tocErr`/`detailErr`/`noSrc`，`tocProblem()` 归四类文案，三按钮分别禁用 |
+| 5 | 优化 | 换源看不到书名与匹配度 | 每条带书名（与主名不同才显示）、匹配度、失效禁用态、「N 种书名」警示 |
+| 6 | 新增 | 替换与净化规则 | 独立二级模块，四格式自动识别，读章节即时套用，含试运行左右对照 |
+| 7 | 新增 | 一键制作书源 | 独立二级模块，五步探测，产出可直接导出 Legado `.json` 或一键导入 |
+| 8 | 修复 | 打字即触发全站检索 | 移除 `input` 上的 `onQueryChange`，检索只由按钮或回车触发 |
+| 9 | 优化 | 空状态吃掉版面 | `.empty-slim` + `_onlineTier` 档位，`302px → 106px` |
+| 10 | 优化 | 波纹图只有播放头在跳 | 改为整条随 `env` 伸缩 + 频谱纹理 + 播放头强调，attack/release 平滑 |
+| 11 | 修复 | 二级页头副标题残留 | 按模块写自己的副标题，未声明的写空 |
 
 ---
 

@@ -224,7 +224,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.14.0');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.15.0');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -519,13 +519,26 @@
     const $si = $('#searchInput');
     if ($si) {
       $si.addEventListener('input', (e) => {
-        S.state.query = e.target.value;
+        const v = e.target.value;
+        S.state.query = v;
         syncGoBtn();
         // 在书架上打字也自动进入搜索模块，否则结果无处可落
         if (S.state.view !== 'search' && S.state.query) App.goto('search');
         else sq();
-        // v1.6.0：同步触发已导入书源的在线检索（空词自动收起）
-        if (SRC.onQueryChange) SRC.onQueryChange(e.target.value);
+        /*
+         * v1.15.0（#5）：打字不再自动打网络。
+         *
+         * 老实现这里挂着 `SRC.onQueryChange(e.target.value)`，它内部是
+         * 420ms 防抖后直接调 searchOnline —— 效果是「刚敲完两个字，整轮
+         * 989 个书源已经在跑了」，用户根本没点搜索，结果却自己冒出来，
+         * 中途还不断重排列表。用户明确要求：只有点搜索 / 回车才检索书源。
+         *
+         * 现在只做两件事：
+         *   1. 本地书架结果照样实时过滤（sq，纯内存，不联网）；
+         *   2. 输入框被清空时，收掉上一轮的在线结果区，别让它挂在空关键词下。
+         * 真正的书源检索统一由 runSearch() 触发。
+         */
+        if (!v.trim() && SRC.clearOnline) SRC.clearOnline();
       });
       $si.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
@@ -534,10 +547,14 @@
           LIB.render(); LIB.renderSearchMeta();
           if (SRC.clearOnline) SRC.clearOnline();
         }
-        // v1.8.0：回车确认时才写入搜索历史，避免每敲一个字都留痕
+        /*
+         * v1.15.0（#5）：回车 = 点搜索。
+         * 原来回车只写搜索历史，不发起检索，用户按了回车看到没反应，
+         * 只能再去点按钮。现在补上 runSearch 与历史两步。
+         */
         if (e.key === 'Enter') {
-          const kw = e.target.value.trim();
-          if (kw) { S.pushSearchHistory(kw); LIB.renderSearchHistory(); }
+          e.preventDefault();
+          runSearch({ force: true });
         }
       });
     }
@@ -762,7 +779,7 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.14.0');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.15.0');
     /*
      * v1.14.0（#2）：版本更新检测。
      * 放在这里（而不是 init 一开头）是为了让书库渲染、字体加载先跑完；

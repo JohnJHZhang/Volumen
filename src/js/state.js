@@ -6,6 +6,14 @@
     language: 'zh-CN',
     theme: 'light',
     accent: 'blue',
+    /*
+     * v1.15.0（#3）：替换与净化规则。
+     * 存在 settings 里而不是独立的 rules.json，是因为设置本来就随备份/WebDAV
+     * 一起走；单独开一个文件就得额外接一遍备份、还原、跨机迁移三条链路。
+     * 每条规则形如 { id, name, pattern, replacement, regex, scope, enabled }。
+     */
+    cleanupRules: [],
+    cleanupEnabled: true,
     density: 'comfy',
     viewMode: 'grid',
     sortKey: 'added',

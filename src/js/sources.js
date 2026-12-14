@@ -77,6 +77,49 @@
 
   function sources() { return S.state.index.sources || []; }
 
+  /**
+   * v1.15.0（#1）：按结果的来源标识精确找回书源。
+   *
+   * 库里 998 个源有 73 组重名（「蚂蚁阅读」4 个域名、「酷我小说」4 个），
+   * 其中 57 组目录规则、71 组搜索规则互不相同。老代码用 `s.name ===` 反查，
+   * 只会拿到同名里的第一个 —— 结果来自 A、规则却用 B，目录抓不到，
+   * 「加入书架」就报「没有找到结果」。
+   *
+   * 优先级：id（库内唯一）> url（站点根，精确）> 同 host > name 兜底。
+   */
+  function findSource(ref) {
+    const list = sources();
+    if (!list.length || !ref) return null;
+    const id = ref.sourceId || ref.id || '';
+    if (id) {
+      const byId = list.find((s) => s.id === id);
+      if (byId) return byId;
+    }
+    const url = String(ref.sourceUrl || ref.url || ref.sourceKey || '').trim();
+    if (url) {
+      const byUrl = list.find((s) => String(s.url || '') === url);
+      if (byUrl) return byUrl;
+      const host = hostOf(url);
+      if (host) {
+        const byHost = list.find((s) => hostOf(s.url) === host);
+        if (byHost) return byHost;
+      }
+    }
+    const name = String(ref.sourceName || ref.name || '').trim();
+    if (!name) return null;
+    const same = list.filter((s) => s.name === name);
+    if (same.length === 1) return same[0];
+    if (same.length > 1) {
+      /* 重名且无 url 可对：优先取规则完整（有目录列表）的那一个 */
+      return same.find((s) => s.toc && s.toc.list) || same[0];
+    }
+    return null;
+  }
+  function hostOf(u) {
+    try { return new URL(String(u || '')).host.toLowerCase(); } catch (_) { return ''; }
+  }
+  SRC.findSource = findSource;
+
   /** 在线检索的统一出口：默认直连主进程，冒烟测试可替换 SRC._search */
   function runSearch(source, keyword) {
     const fn = SRC._search || ((src, kw) => window.folio.searchSource(src, kw, 1));
@@ -333,6 +376,11 @@
       // v1.7.1：charset / weight / login 必须一起存下来。
       // 早先只存四个规则段，GBK 站点导入后编码声明丢失 → 搜索回来全是乱码，
       // 依赖登录态的书源也会因为 login 被丢掉而直接失效。
+      /*
+       * v1.15.0（#1）：checkKeyWord / bookUrlPattern / enabledExplore / exploreUrl
+       * 也一起落库。丢掉 checkKeyWord 的直接后果是「测试」只能瞎猜关键词，
+       * 于是几乎每个源点测试都是「检测失败」。
+       */
       const row = {
         id: 'src-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
         name: s.name, url: s.url, group: s.group || '',
@@ -340,6 +388,11 @@
         enabled: s.enabled !== false,
         charset: s.charset || '',
         weight: Number(s.weight) || 0,
+        checkKeyWord: s.checkKeyWord || '',
+        bookUrlPattern: s.bookUrlPattern || '',
+        enabledExplore: s.enabledExplore !== false,
+        exploreUrl: s.exploreUrl || '',
+        type: Number(s.type) || 0,
         search: s.search || {}, detail: s.detail || {},
         toc: s.toc || {}, chapter: s.chapter || {},
         login: s.login || {},
@@ -529,10 +582,25 @@
         probeBtn.disabled = false;
         if (r.ok && r.data.ok) {
           probeBtn.textContent = t('src.probeOk', { n: r.data.count });
-          UI.toast(t('src.probeOk', { n: r.data.count }));
+          /*
+           * v1.15.0（#1）：命中时把「用了哪个词」说出来。
+           * 用户往往不知道探测词是什么，看到「OK · 3」也会疑惑是不是随便凑的。
+           */
+          UI.toast(t('src.probeOkKw', { n: r.data.count, kw: r.data.keyword || '' }));
         } else {
           probeBtn.textContent = old;
-          UI.toast(t('src.probeFail') + ' · ' + (r.data ? r.data.reason : r.error), 'err');
+          const d = r.data || {};
+          /*
+           * 老代码固定拼「检测失败 · {reason}」。现在我们能分辨两种情形：
+           *   - reasonKey=empty：站点能打开，只是一组探测词都没命中
+           *     → 说清试了哪些词，提示可以手动指定关键词再测
+           *   - 其它：真正的请求/规则错误，原样带出
+           */
+          if (d.reasonKey === 'empty') {
+            UI.toast(t('src.probeEmpty', { kws: (d.tried || []).join(' / ') }), 'err');
+          } else {
+            UI.toast(t('src.probeFail') + ' · ' + (d.reason || r.error || ''), 'err');
+          }
         }
         setTimeout(() => { probeBtn.textContent = t('src.probe'); }, 4000);
       }
@@ -915,10 +983,33 @@
       const more = $('#osMore');
       if (more) more.classList.add('hide');
     }
+    /* v1.15.0（#6）：清空后空状态要还原成完整的「没有搜索到内容」 */
+    if (_onlineTier !== 0) {
+      _onlineTier = 0;
+      try { if (window.LIB && window.LIB.render) window.LIB.render(); } catch (_) {}
+    }
   };
+
+  /* v1.15.0（#6）：上一帧的在线结果档位 0=无 1=检索中 2=有结果，用于判断要不要重排空状态 */
+  let _onlineTier = 0;
 
   /** 渲染在线结果列表 */
   function renderOnline() {
+    const had = _onlineTier;
+    renderOnlineInner();
+    /*
+     * v1.15.0（#6）：在线结果「有没有」这件事会改变搜索页中部的空状态
+     * （有结果时整块压成一行提示，把版面让给下面的结果列表）。
+     * 只在档位切换（0 ↔ 有）时重排一次，边搜边出期间不跟着抖。
+     */
+    const now = (ONLINE.items || []).length > 0 ? 2 : (ONLINE.busy ? 1 : 0);
+    if (now !== had) {
+      _onlineTier = now;
+      try { if (window.LIB && window.LIB.render) window.LIB.render(); } catch (_) {}
+    }
+  }
+
+  function renderOnlineInner() {
     const box = onlineBox();
     const body = $('#onlineBody');
     if (!box || !body) return;
@@ -1251,7 +1342,7 @@
   }
   async function showDetail(book, opts) {
     opts = opts || {};
-    const src = sources().find((s) => s.name === book.sourceName) || {};
+    const src = findSource(book) || {};   /* v1.15.0（#1）：防重名错配 */
     UI.toast(t('src.searching'));
     const [d, toc] = await Promise.all([
       window.folio.sourceDetail(src, book.link),
@@ -1259,7 +1350,16 @@
     ]);
     const info = d.ok ? d.data : {};
     const chapters = toc.ok ? toc.data : [];
-    SRC.detail = { book, src, info, chapters };
+    /*
+     * v1.15.0（#1）：把失败原因留下来，别让用户对着一个空目录猜。
+     * toc.ok 为 false 时是请求/规则异常，为 true 但空则是规则抽不到节点 ——
+     * 两者提示完全不同，混在一起说「没有找到结果」等于什么都没说。
+     */
+    const tocErr = toc.ok ? '' : (toc.error || '');
+    const detailErr = d.ok ? '' : (d.error || '');
+    SRC.detail = { book, src, info, chapters, tocErr, detailErr };
+    /* 书源没找到（被删了 / 重名且规则不全）也要说清楚 */
+    const noSrc = !src || !src.name;
 
     /*
      * 详情渲染到来源容器：搜索模块落 #onlineBody。
@@ -1310,6 +1410,7 @@
       <div style="max-height:250px;overflow-y:auto;font-size:12px;line-height:1.9;color:var(--text-2)">
         ${chapters.slice(0, 400).map((c) => `<div>${esc(c.title)}</div>`).join('')}
         ${chapters.length > 400 ? '<div style="opacity:.5">…</div>' : ''}
+        ${chapters.length ? '' : `<div class="toc-empty">${esc(tocProblem(noSrc, tocErr, detailErr))}</div>`}
       </div>
       <div class="dl-hint">${esc(t('src.downloadHint'))}</div>
       <div style="display:flex;gap:8px;margin-top:10px">
@@ -1333,23 +1434,44 @@
       }
     });
 
+    /* v1.15.0（#1）：目录为空时按钮禁用 + 说清原因，不再是点了才弹一句空话 */
+    const blockDl = (b) => {
+      if (chapters.length) return false;
+      UI.toast(tocProblem(noSrc, tocErr, detailErr), 'err');
+      return true;
+    };
+    $('#dDlSave', box).disabled = !chapters.length;
+    $('#dDlShelf', box).disabled = !chapters.length;
+    $('#dExport', box).disabled = !chapters.length;
+
     // 下载并保存到指定目录（不加入书架，纯落盘）
     $('#dDlSave', box).addEventListener('click', async () => {
-      if (!chapters.length) { UI.toast(t('src.noResult'), 'err'); return; }
+      if (blockDl()) return;
       const btn = $('#dDlSave', box);
       await download(info2, btn, chapters, { toDir: true });
     });
 
     // 下载并入书架（原有行为）
     $('#dDlShelf', box).addEventListener('click', async () => {
-      if (!chapters.length) { UI.toast(t('src.noResult'), 'err'); return; }
+      if (blockDl()) return;
       const btn = $('#dDlShelf', box);
-      await download({ ...book, ...info, link: book.link, sourceName: book.sourceName }, btn, chapters);
+      /*
+       * v1.15.0（#1）：把来源标识一起带进下载。
+       * 老代码这里构造的是 { ...book, ...info, link, sourceName }，
+       * info 里没有 sourceId/sourceUrl，重名时 download() 内部又退回按 name 找，
+       * 会二次错配。显式补上，让整条链只认一次来源。
+       */
+      await download({
+        ...book, ...info, link: book.link,
+        sourceName: book.sourceName,
+        sourceId: book.sourceId || '',
+        sourceUrl: book.sourceUrl || '',
+      }, btn, chapters);
     });
 
     // 导出为 TXT 到指定目录
     $('#dExport', box).addEventListener('click', async () => {
-      if (!chapters.length) { UI.toast(t('src.noResult'), 'err'); return; }
+      if (blockDl()) return;
       const btn = $('#dExport', box);
       const old = btn.textContent;
       btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>`;
@@ -1371,28 +1493,77 @@
      自动走那条书源自己的规则（fetchChapterByLink 按 sourceName 找回规则）。
      ========================================================================== */
 
-  /** 去掉当前项之后的候选源列表 */
+  /**
+   * v1.15.0（#2）：检索到这本书的全部书源。
+   *
+   * 用户要的是「点开一本搜到的书，能看见有哪些书源检索到了它，且书名要对得上」。
+   * 老实现只把 sourceName 平铺成一排按钮，三个问题：
+   *   1. 不含当前项之外的排序依据 —— 聚合时按书名+作者合并，同一组里可能混进
+   *      「夜航西飞」与「夜航西飞全集精校版」，谁更贴近用户搜的词看不出来；
+   *   2. 不显示每个源报的书名，用户切过去才发现是合集/删减版；
+   *   3. 不显示该源是否还在本地书源库里（源被删了，点下去必然失败）。
+   * 现在每项带上：书名（与本组主书名不同时高亮）+ 作者 + 匹配度 + 源是否可用。
+   */
   function altSources(book) {
     const all = (book && book.sources) || [];
-    return all.filter((x) => x && x.link &&
+    const out = all.filter((x) => x && x.link &&
       !(x.sourceName === book.sourceName && x.link === book.link));
+    /* 匹配度高的排前面；同分保持原顺序（聚合时已按源名稳定） */
+    out.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
+    return out;
+  }
+
+  /**
+   * 这一组结果里出现过的书名去重。
+   * 只报一个书名时说明各源一致，不必逐条重复显示，省下的横向空间给书源名。
+   */
+  function altTitles(book) {
+    const set = new Set();
+    const push = (v) => { const s = String(v || '').trim(); if (s) set.add(s); };
+    push(book.name);
+    ((book && book.sources) || []).forEach((x) => push(x && x.name));
+    return Array.from(set);
   }
 
   function altSourceBlock(book) {
     const alts = altSources(book);
     if (!alts.length) return '';
+    const pool = sources();
+    const titles = altTitles(book);
+    const varied = titles.length > 1;
+    /* 书名归一：与主书名一致的不再重复写，省一行高度 */
+    const titleNote = (x) => {
+      const nm = String((x && x.name) || '').trim();
+      if (!nm || nm === String(book.name || '').trim()) return '';
+      return `<span class="as-nm" title="${esc(nm)}">${esc(nm)}</span>`;
+    };
+    /* 源是否还在本地库里：不在就禁用，别让用户点了才报「未找到书源」 */
+    const alive = (x) => !!findSource({
+      sourceId: x.sourceId, sourceUrl: x.sourceUrl, sourceName: x.sourceName,
+    });
+    const cls = (on) => 'as-item' + (on ? '' : ' dead');
     return `
       <div class="alt-src">
         <div class="as-head">
           <span class="as-t">${esc(t('src.altSource'))}</span>
           <span class="chip">${esc(t('src.altCount', { n: alts.length + 1 }))}</span>
+          ${varied ? `<span class="as-warn" title="${esc(titles.join(' / '))}">${esc(t('src.altTitleDiff', { n: titles.length }))}</span>` : ''}
         </div>
         <div class="as-list">
-          <span class="as-item on" title="${esc(book.link || '')}">${esc(book.sourceName || '—')}</span>
-          ${alts.map((x, i) => `
-            <button class="as-item" data-alt="${i}" title="${esc(x.link || '')}">
-              ${esc(x.sourceName)}${x.lastChapter ? ` · ${esc(String(x.lastChapter).slice(0, 14))}` : ''}
-            </button>`).join('')}
+          <span class="as-item on" title="${esc(book.link || '')}">
+            <span class="as-sw">${esc(book.sourceName || '—')}</span>
+            ${titleNote({ name: book.name })}
+          </span>
+          ${alts.map((x, i) => {
+            const ok = alive(x);
+            return `
+            <button class="${cls(ok)}" data-alt="${i}"${ok ? '' : ' disabled'}
+              title="${esc(x.link || '')}${ok ? '' : ' · ' + esc(t('src.altDeadTip'))}">
+              <span class="as-sw">${esc(x.sourceName)}</span>
+              ${titleNote(x)}
+              ${x.matchScore ? `<span class="as-score">${x.matchScore}%</span>` : ''}
+            </button>`;
+          }).join('')}
         </div>
       </div>`;
   }
@@ -1409,14 +1580,25 @@
     list.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-alt]');
       if (!b) return;
+      if (b.disabled) {
+        /* v1.15.0（#2）：源已不在库里，直接说清楚，别让人等一个必然失败的请求 */
+        UI.toast(t('src.altDeadTip'), 'err');
+        return;
+      }
       const target = altSources(book)[Number(b.dataset.alt)];
       if (!target) return;
       b.disabled = true;
       b.innerHTML = `<span class="spinner"></span>`;
       // 切源：sourceName / link / sourceUrl 一起换，元数据保留（书名作者不会因换源而变）
+      /*
+       * v1.15.0（#1）：sourceId 必须一起换成目标源自己的。
+       * 只换 name/url 的话，findSource 会先命中旧 id，换源等于没换。
+       * 候选里没有 id 时（老缓存结果）清空它，让 findSource 走 url 匹配。
+       */
       const next = Object.assign({}, book, {
         sourceName: target.sourceName,
         sourceUrl: target.sourceUrl || book.sourceUrl,
+        sourceId: target.sourceId || '',
         link: target.link,
       });
       UI.toast(t('src.altSwitching', { name: target.sourceName }));
@@ -1428,9 +1610,25 @@
     return String(s || 'book').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'book';
   }
 
+  /**
+   * v1.15.0（#1）：目录为空时给人话，而不是一句「没有找到结果」。
+   *
+   * 老实现里三个按钮（落盘 / 加入书架 / 导出）在 `chapters.length === 0`
+   * 时一律 toast `src.noResult`（「没有找到结果」），而 download() 拉目录失败
+   * 又 toast `src.probeFail`（「检测失败」）—— 两句都只说了「不行」，
+   * 没说「为什么不行、该怎么办」。用户反馈的正是这两句。
+   */
+  function tocProblem(noSrc, tocErr, detailErr) {
+    if (noSrc) return t('src.tocNoSource');
+    if (tocErr) return t('src.tocErr', { msg: String(tocErr).slice(0, 120) });
+    if (detailErr) return t('src.tocDetailErr', { msg: String(detailErr).slice(0, 120) });
+    return t('src.tocEmpty');
+  }
+  SRC._tocProblem = tocProblem;
+
   async function download(book, btn, chaptersPre, opts) {
     opts = opts || {};
-    const src = sources().find((s) => s.name === book.sourceName) || {};
+    const src = findSource(book) || {};   /* v1.15.0（#1）：防重名错配 */
     const old = btn.textContent;
     btn.disabled = true;
     btn.innerHTML = `<span class="spinner"></span>`;
@@ -1440,7 +1638,12 @@
       const toc = await window.folio.sourceToc(src, book.link);
       if (!toc.ok || !toc.data.length) {
         btn.disabled = false; btn.textContent = old;
-        UI.toast(t('src.probeFail'), 'err');
+        /*
+         * v1.15.0（#1）：这里原来不管三七二十一报「检测失败」，把三种完全
+         * 不同的原因（书源没了 / 请求报错 / 规则抽不到节点）混成一句话。
+         * 现在分开说，用户才知道下一步该干什么。
+         */
+        UI.toast(tocProblem(!src.name, toc.ok ? '' : (toc.error || ''), ''), 'err');
         return;
       }
       chapters = toc.data;
