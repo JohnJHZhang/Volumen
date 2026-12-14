@@ -16,6 +16,12 @@
     close: S('<path d="M6 6l12 12M18 6L6 18"/>'),
     plus: S('<path d="M12 5v14M5 12h14"/>'),
     more: S('<circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/>'),
+    /* v1.13.0（#2）：波形样式切换用的小图标 */
+    waveBars: S('<path d="M4 20V11M9 20V6M14 20V9M19 20V13"/>'),
+    waveBlocks: S('<rect x="3.4" y="13" width="4.2" height="7" rx="1.1"/><rect x="9.9" y="7.5" width="4.2" height="12.5" rx="1.1"/><rect x="16.4" y="10.5" width="4.2" height="9.5" rx="1.1"/>'),
+    waveArea: S('<path d="M3 18l3.6-6.4L10.4 15l3.8-7.6L20.8 12v6z" fill="currentColor" stroke="none"/>'),
+    waveLine: S('<path d="M3 12.6c2.6-6.2 4.3-6.2 6.9 0s4.3 6.2 6.9 0 2.4-4.6 4.2-1.6"/>'),
+    waveDots: S('<circle cx="5" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="6.8" r="1.8" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="17.2" r="1.8" fill="currentColor" stroke="none"/>'),
     folder: S('<path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h3.3l1.6 2h8A1.5 1.5 0 0 1 20 9.5v8A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/>'),
     play: S('<path d="M8 5.5l10 6.5-10 6.5z" fill="currentColor" stroke="none"/>'),
     clock: S('<circle cx="12" cy="12" r="8.2"/><path d="M12 7.8V12l3 1.9"/>'),

@@ -53,8 +53,8 @@
        * 用户可能在书架用网格、在隐私空间用列表，两者互不干扰。
        */
       viewMode: 'grid', sortKey: 'added', sortDir: 'desc', filterType: 'all' },
-    // 有声书播放器偏好
-    audio: { rate: 1, volume: 0.8 },
+    /* 有声书播放器偏好；v1.13.0 增加 waveStyle（波形外观） */
+    audio: { rate: 1, volume: 0.8, waveStyle: 'bars' },
     // 壁纸：light/dark 各自一套清晰度参数
     wallpaper: {
       rel: '',            // 相对资料库路径

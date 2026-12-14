@@ -64,15 +64,127 @@
    *   - folio-file 协议能拿到 ArrayBuffer，但不保证所有封装（如 m4b）都能解。
    * 所以策略是「能解就解，解不了就退化成稳定的装饰波形」——退化波形用曲目 id 做种子，
    * 同一段音频每次画出来一样，不会出现「每次打开形状都变」的怪相。
+   *
+   * v1.13.0（#1）：光有「跟进度染色」还不够——用户要的是波形跟着声音跳。
+   * 这里补一条 AnalyserNode 实时链路：
+   *   <audio> → MediaElementSource → Analyser → destination
+   * 播放时用 rAF 每帧读频谱，把「当前 1/N 段」的柱子按真实响度重新标定，
+   * 于是柱子会随人声忽高忽低，暂停就落回静态峰值。
+   * 实测 folio-file:// 在 file:// 页面里不会污染 Analyser（能读到非零频点），
+   * 所以不需要给 audio 加 crossOrigin，也就不会因为 CORS 失败而变哑。
    */
   const wave = {
-    peaks: null,     // Float32Array，0..1
+    peaks: null,     // Float32Array，0..1 —— 整段的静态峰值轮廓
+    live: null,      // Float32Array，0..1 —— 播放时随声音跳动的实时幅度
     src: '',         // 波形对应的音轨地址，用于判断缓存是否失效
     pending: '',     // 正在解码的地址，避免重复解码
     key: '',         // 退化波形的种子
-    color: '',       // 当前强调色，主题变化时重绘
+    style: 'bars',   // v1.13.0（#2）：bars | blocks | area | line | dots
     w: 0, h: 0, dpr: 1,
+    raf: 0,          // 实时绘制的 rAF 句柄
+    live2: false,    // 当前是否处于实时模式（有 Analyser 且在播）
+    env: 0,          // 平滑后的整体响度，用于呼吸感
   };
+
+  /* ---------- 实时频谱 ---------- */
+  /*
+   * 只建一条链路，且 createMediaElementSource 对一个 <audio> 只能调一次
+   * （第二次会抛 InvalidStateError），所以句柄挂在这里复用。
+   */
+  const liveCtx = { ac: null, src: null, an: null, buf: null, td: null, failed: false };
+
+  function liveSetup() {
+    if (liveCtx.an || liveCtx.failed) return liveCtx.an;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC || !el.audio) { liveCtx.failed = true; return null; }
+    try {
+      const ac = new AC();
+      const src = ac.createMediaElementSource(el.audio);
+      const an = ac.createAnalyser();
+      an.fftSize = 1024;
+      /* 让频谱稍微柔和一点，柱子不至于每帧乱抖 */
+      an.smoothingTimeConstant = 0.72;
+      src.connect(an);
+      /* 必须接回 destination，否则 MediaElementSource 会把声音「截走」——变成静音 */
+      an.connect(ac.destination);
+      liveCtx.ac = ac; liveCtx.src = src; liveCtx.an = an;
+      liveCtx.buf = new Uint8Array(an.frequencyBinCount);
+      liveCtx.td = new Uint8Array(an.fftSize);
+      return an;
+    } catch (_) {
+      /* 建不起来就永远走静态波形，不反复重试 */
+      liveCtx.failed = true;
+      return null;
+    }
+  }
+
+  /**
+   * 读一帧，把频谱压成 n 个 0..1 的幅度。
+   * 用对数分箱：人声能量集中在低频，线性分箱会让右边一片死寂。
+   */
+  function liveFrame(n) {
+    const an = liveCtx.an;
+    if (!an) return null;
+    const buf = liveCtx.buf;
+    an.getByteFrequencyData(buf);
+    const out = new Float32Array(n);
+    const bins = buf.length;                 // 512
+    /* 只取到 ~6kHz：有声书的信息量基本都在这里，再往上是嘶声 */
+    const top = Math.max(8, Math.floor(bins * 0.42));
+    for (let i = 0; i < n; i++) {
+      /* 对数分布：低频段宽、高频段窄，视觉上更接近「音乐软件的频谱」 */
+      const a = Math.pow(i / n, 1.7);
+      const b = Math.pow((i + 1) / n, 1.7);
+      let s = 0, c = 0;
+      const from = Math.floor(a * top), to = Math.max(from + 1, Math.floor(b * top));
+      for (let j = from; j < to && j < bins; j++) { s += buf[j]; c++; }
+      out[i] = c ? (s / c) / 255 : 0;
+    }
+    return out;
+  }
+
+  /** 播了就起 rAF，停了就落回静态图 */
+  function liveStart() {
+    if (wave.raf) return;
+    if (!liveSetup()) return;
+    if (liveCtx.ac && liveCtx.ac.state === 'suspended') {
+      /* 用户手势之外建出来的 ctx 是 suspended，播的时候必须 resume */
+      liveCtx.ac.resume().catch(() => {});
+    }
+    wave.live2 = true;
+    const tick = () => {
+      if (!state.open) { liveStop(); return; }
+      const n = waveBars();
+      if (!wave.live || wave.live.length !== n) wave.live = new Float32Array(n);
+      const f = liveFrame(n);
+      if (f) {
+        /* 指数平滑：直接套用每帧数据会抖成噪点 */
+        for (let i = 0; i < n; i++) wave.live[i] += (f[i] - wave.live[i]) * 0.55;
+        /* 整体响度取均值，用来给静态轮廓做一次轻微放大，形成「整块在呼吸」 */
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += wave.live[i];
+        const avg = sum / n;
+        wave.env += (avg - wave.env) * 0.2;
+      }
+      drawWave(currentRatio());
+      wave.raf = requestAnimationFrame(tick);
+    };
+    wave.raf = requestAnimationFrame(tick);
+  }
+
+  function liveStop() {
+    if (wave.raf) { cancelAnimationFrame(wave.raf); wave.raf = 0; }
+    wave.live2 = false;
+    wave.live = null;
+    wave.env = 0;
+    drawWave(currentRatio());
+  }
+
+  function currentRatio() {
+    const d = el.audio ? el.audio.duration : NaN;
+    const c = el.audio ? el.audio.currentTime : 0;
+    return isFinite(d) && d > 0 ? c / d : 0;
+  }
 
   /** 波形柱数量：跟容器宽度走，保证每根柱子大约 4px 宽 */
   function waveBars() {
@@ -175,9 +287,40 @@
       c2: dark ? '#5ac8fa' : '#34aadc',
       c3: dark ? '#bf5af2' : '#af52de',
       playhead: accent,
-      /* 未播放部分也用同一套渐变，只是压暗 —— 全灰的波形看不出「彩色」 */
       dim: dark ? 0.3 : 0.26,
+      dark,
     };
+  }
+
+  /**
+   * 取第 i 根柱子该画多高（0..1）。
+   *
+   * 这是 v1.13.0（#1）的核心：
+   * - 静态时用整段峰值 peaks[i]，波形仍是一件「有信息量的图」；
+   * - 实时模式下，把播放头所在位置前后一个窗口里的柱子，
+   *   替换成当前频谱的实时幅度 —— 于是柱子会随人声起伏跳动。
+   *
+   * 为什么不是「整条都动」：一条 40 分钟的音频，整条同步跳动
+   * 会同时失去「进度感」和「形状感」，看起来像坏掉的屏保。
+   * 所以只让播放头附近一小段随声音动，其余保持静态轮廓，
+   * 这样既看得到「现在的声音有多大」，也还看得出「在哪一段」。
+   */
+  function barValue(i, n, peaks, playedIdx, liveOn) {
+    const base = peaks[i] || 0;
+    if (!liveOn || !wave.live || !wave.live.length) return base;
+    /* 实时窗口：播放头前后各 win 根，越靠近播放头权重越高 */
+    const win = Math.max(4, Math.round(n * 0.045));
+    const d = i - playedIdx;
+    if (d < -win || d > win) return base;
+    const wgt = 1 - Math.abs(d) / (win + 1);
+    const lv = wave.live[i % wave.live.length] || 0;
+    /*
+     * 用实时幅度做「抬升」而不是完整替换：
+     * 单纯替换会让波形形状丢失（安静段落整片塌平），
+     * 抬升则保留轮廓、只叠加上「此刻有多响」。
+     */
+    const lift = lv * (0.85 + wave.env * 0.9);
+    return Math.min(1, base * (0.55 + wgt * 0.25) + lift * wgt * 1.15);
   }
 
   /** 画波形；ratio 为已播放比例（0..1） */
@@ -203,70 +346,227 @@
     ctx.clearRect(0, 0, w, h);
 
     const C = waveColors();
-    const peaks = wave.peaks;
-    const gap = 2.1;
-    const bw = Math.max(2, (w - gap * (n - 1)) / n);
-    const mid = h / 2;
-    const maxH = h * 0.86;
-    const r = Math.min(bw / 2, 2.2);
-    const playedX = w * Math.max(0, Math.min(1, ratio || 0));
+    const r = Math.max(0, Math.min(1, ratio || 0));
+    const playedX = w * r;
+    const playedIdx = Math.round(playedX / (w / n));
+    const liveOn = wave.live2 && !!wave.live;
 
-    /* 彩色渐变：横向三段，模拟频谱的冷暖过渡 */
-    const grad = ctx.createLinearGradient(0, 0, w, 0);
-    grad.addColorStop(0, C.c1);
-    grad.addColorStop(0.45, C.c2);
-    grad.addColorStop(1, C.c3);
+    const g = {
+      ctx, w, h, n, C, playedX, playedIdx, liveOn,
+      mid: h / 2,
+      maxH: h * 0.86,
+      peaks: wave.peaks,
+      grad: (() => {
+        const v = ctx.createLinearGradient(0, 0, w, 0);
+        v.addColorStop(0, C.c1);
+        v.addColorStop(0.45, C.c2);
+        v.addColorStop(1, C.c3);
+        return v;
+      })(),
+    };
 
-    /*
-     * 先画未播放部分：同一套渐变 + 低透明度。
-     * 早先用了纯灰，结果「彩色波形」在静止（未播放）时完全看不出来——
-     * 而用户打开播放器第一眼看到的恰恰是静止状态。
-     * 顺序很重要：先淡后浓，避免已播放的柱子被后画的淡色盖住。
-     */
-    ctx.save();
-    ctx.globalAlpha = C.dim;
-    ctx.fillStyle = grad;
-    for (let i = 0; i < n; i++) {
-      const x = i * (bw + gap);
-      /* 已经播过的跳过，留给下面满色的那一遍 */
-      if (x + bw <= playedX + 0.5) continue;
-      const bh = Math.max(3, peaks[i] * maxH);
-      const y = mid - bh / 2;
-      if (ctx.roundRect) {
-        ctx.beginPath();
-        ctx.roundRect(x, y, bw, bh, r);
-        ctx.fill();
-      } else {
-        ctx.fillRect(x, y, bw, bh);
-      }
-    }
-    ctx.restore();
-
-    /* 再画已播放部分：满色，与未播放部分形成明确分界 */
-    ctx.fillStyle = grad;
-    for (let i = 0; i < n; i++) {
-      const x = i * (bw + gap);
-      if (x + bw > playedX + 0.5) continue;
-      const bh = Math.max(3, peaks[i] * maxH);
-      const y = mid - bh / 2;
-      if (ctx.roundRect) {
-        ctx.beginPath();
-        ctx.roundRect(x, y, bw, bh, r);
-        ctx.fill();
-      } else {
-        ctx.fillRect(x, y, bw, bh);
-      }
-    }
+    const style = wave.style || 'bars';
+    if (STYLES[style]) STYLES[style](g);
+    else STYLES.bars(g);
 
     /* 播放头：一根细亮线，比单纯染色更清楚「现在到哪了」 */
-    if (ratio > 0 && ratio < 1) {
+    if (r > 0 && r < 1) {
       ctx.save();
       ctx.globalAlpha = 0.9;
       ctx.fillStyle = C.playhead;
-      ctx.fillRect(Math.round(playedX), mid - maxH / 2 - 3, 1.6, maxH + 6);
+      ctx.fillRect(Math.round(playedX), g.mid - g.maxH / 2 - 3, 1.6, g.maxH + 6);
       ctx.restore();
     }
   }
+
+  /* ---------- 五种波形样式 ---------- */
+  /*
+   * v1.13.0（#2）：右下角「更多」可切换。
+   * 五种都共用同一份幅度数据，只是画法不同；
+   * 每个样式自己处理「已播放 / 未播放」两段的明暗，保持分界清楚。
+   */
+
+  /**
+   * 把一段峰值重采样到 m 个点（最近邻）。
+   * 有些样式（块状、点阵）要的柱数比默认少，直接用会让形状错位，
+   * 所以先重采样再画，保证「样式换了但形状还是这一段音频」。
+   */
+  function resample(src, m) {
+    if (!src || !src.length) return new Float32Array(m);
+    if (src.length === m) return src;
+    const out = new Float32Array(m);
+    for (let i = 0; i < m; i++) out[i] = src[Math.floor((i * src.length) / m)] || 0;
+    return out;
+  }
+  const STYLES = {
+    /* 柱状：默认样式，圆头竖条 */
+    bars(g) {
+      const { ctx, w, n, C, peaks, grad, mid, maxH, playedX, playedIdx, liveOn } = g;
+      const gap = 2.1;
+      const bw = Math.max(2, (w - gap * (n - 1)) / n);
+      const rr = Math.min(bw / 2, 2.2);
+      /* 画一个区间；range 决定哪几根柱子，alpha 决定明暗 */
+      const slab = (from, to, alpha) => {
+        if (to <= from) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = grad;
+        for (let i = from; i < to; i++) {
+          const x = i * (bw + gap);
+          const bh = Math.max(3, barValue(i, n, peaks, playedIdx, liveOn) * maxH);
+          const y = mid - bh / 2;
+          if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(x, y, bw, bh, rr); ctx.fill(); }
+          else ctx.fillRect(x, y, bw, bh);
+        }
+        ctx.restore();
+      };
+      /* 已播区截止在哪根柱子：按柱子的右边界判断，和播放头对齐 */
+      let cut = n;
+      for (let i = 0; i < n; i++) {
+        if (i * (bw + gap) + bw > playedX + 0.5) { cut = i; break; }
+      }
+      /* 先淡后浓：淡色一次画满，满色再覆盖已播区 */
+      slab(0, n, C.dim);
+      slab(0, cut, 1);
+    },
+
+    /* 块状：更少更粗的方块，中间留一条缝，像硬件电平表 */
+    blocks(g) {
+      const { ctx, w, n, C, peaks, grad, mid, maxH, playedX, playedIdx, liveOn } = g;
+      /*
+       * 关键：柱数不能沿用 g.n。
+       * g.n 是按容器宽度算「每根 ~3.5px」得来的，块状要的是「一眼看出比柱状粗」，
+       * 所以单独降到 ~55%，间距反而可以放到 5px 而不显得碎。
+       */
+      const nb = Math.max(10, Math.round(n * 0.55));
+      const lp = resample(peaks, nb);
+      const li = Math.round((playedIdx / Math.max(1, n)) * nb);
+      const gap = 5;
+      const bw = Math.max(4, (w - gap * (nb - 1)) / nb);
+      const rr = Math.min(2.5, bw / 3);
+      const slab = (from, to, alpha) => {
+        if (to <= from) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = grad;
+        for (let i = from; i < to; i++) {
+          const x = i * (bw + gap);
+          const v = barValue(i, nb, lp, li, liveOn);
+          const bh = Math.max(5, v * maxH * 0.92);
+          const y = mid - bh / 2;
+          if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(x, y, bw, bh, rr); ctx.fill(); }
+          else ctx.fillRect(x, y, bw, bh);
+          /* 中间横向切一道缝，做出「上下两半」的电平表观感 */
+          ctx.clearRect(x, mid - 1, bw, 2);
+        }
+        ctx.restore();
+      };
+      let cut = nb;
+      for (let i = 0; i < nb; i++) {
+        if (i * (bw + gap) + bw > playedX + 0.5) { cut = i; break; }
+      }
+      slab(0, nb, C.dim);
+      slab(0, cut, 1);
+    },
+
+    /* 面积：一条上下对称的包络 + 内侧填充，安静得像呼吸 */
+    area(g) {
+      const { ctx, w, n, C, peaks, grad, mid, maxH, playedX, playedIdx, liveOn } = g;
+      const pts = new Array(n);
+      for (let i = 0; i < n; i++) {
+        pts[i] = Math.max(0.02, barValue(i, n, peaks, playedIdx, liveOn)) * maxH * 0.5;
+      }
+      const xAt = (i) => (i / (n - 1 || 1)) * w;
+      /*
+       * 上下各描一条边，中间填满 —— 比单边包络更像「声波」。
+       * 用 lineTo 而非 quadraticCurveTo：柱子本身就是采样点，
+       * 再加曲线插值会在跳动时把峰值抹圆，反而看不出响度变化。
+       */
+      const band = (from, to, alpha) => {
+        if (to - from < 2) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(xAt(from), mid - pts[from]);
+        for (let i = from + 1; i < to; i++) ctx.lineTo(xAt(i), mid - pts[i]);
+        for (let i = to - 1; i >= from; i--) ctx.lineTo(xAt(i), mid + pts[i]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      let cut = n;
+      for (let i = 0; i < n; i++) { if (xAt(i) > playedX) { cut = i; break; } }
+      band(0, n, C.dim);
+      band(0, Math.max(cut, 2), 1);
+    },
+
+    /* 声纹：上下对称的细线，最有「录音」的气质 */
+    line(g) {
+      const { ctx, w, n, C, peaks, mid, maxH, playedX, playedIdx, liveOn } = g;
+      const grad2 = ctx.createLinearGradient(0, mid - maxH / 2, 0, mid + maxH / 2);
+      grad2.addColorStop(0, C.c3);
+      grad2.addColorStop(0.5, C.c1);
+      grad2.addColorStop(1, C.c2);
+      const seg = (from, to, alpha) => {
+        if (to <= from) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = grad2;
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let i = from; i < to; i++) {
+          const x = (i / n) * w;
+          const v = barValue(i, n, peaks, playedIdx, liveOn);
+          const dy = Math.max(1.5, v * maxH * 0.5);
+          ctx.moveTo(x, mid - dy);
+          ctx.lineTo(x, mid + dy);
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+      const cut = Math.max(1, Math.round((playedX / w) * n));
+      seg(cut, n, C.dim);
+      seg(0, cut, 1);
+    },
+
+    /* 点阵：一圈圆点随响度呼吸，最轻量 */
+    dots(g) {
+      const { ctx, w, n, C, peaks, mid, maxH, playedX, playedIdx, liveOn } = g;
+      /*
+       * 点数跟柱数走即可（一个点对一根柱子），
+       * 但间距要压到 4px 左右——早先用 6px 起点，结果 700px 宽只有 30 来列，
+       * 看着像没画完。上下两颗点之间的连线就是「幅度」，所以要留够纵向空间。
+       */
+      const cnt = Math.max(24, Math.min(160, Math.round(w / 4.2)));
+      const lp = resample(peaks, cnt);
+      const li = Math.round((playedIdx / Math.max(1, n)) * cnt);
+      const step = w / cnt;
+      const rr = Math.max(1.1, Math.min(2.4, step * 0.22));
+      const grad = ctx.createLinearGradient(0, 0, w, 0);
+      grad.addColorStop(0, C.c1);
+      grad.addColorStop(0.5, C.c2);
+      grad.addColorStop(1, C.c3);
+      const cut = Math.max(1, Math.round((playedX / w) * cnt));
+      for (let i = 0; i < cnt; i++) {
+        const x = (i + 0.5) * step;
+        const v = barValue(i, cnt, lp, li, liveOn);
+        const dy = Math.max(2, v * maxH * 0.46);
+        ctx.save();
+        ctx.globalAlpha = i < cut ? 1 : C.dim;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, mid - dy, rr, 0, Math.PI * 2);
+        ctx.arc(x, mid + dy, rr, 0, Math.PI * 2);
+        ctx.fill();
+        /* 中间一条极淡的基线，让点阵有「中轴」可依，不然上下两排点像散落的 */
+        ctx.globalAlpha = (i < cut ? 1 : C.dim) * 0.22;
+        ctx.fillRect(x - step * 0.5, mid - 0.5, step, 1);
+        ctx.restore();
+      }
+    },
+  };
 
   /** 容器尺寸变化时重算画布 */
   function measureWave() {
@@ -300,11 +600,56 @@
       if (peaks && peaks.length) {
         wave.peaks = peaks;
         wave.fake = false;
-        const d = el.audio.duration;
-        const c = el.audio.currentTime;
         drawWave(isFinite(d) && d > 0 ? c / d : 0);
       }
     }).catch(() => { wave.pending = ''; });
+  }
+
+  /* ---------- 波形样式（v1.13.0 #2） ---------- */
+  /*
+   * 「更多」菜单里的五项。顺序按视觉重量排，柱状放第一（默认）。
+   * key 同时用作 settings 里的持久化值，不要随便改。
+   */
+  const WAVE_STYLES = [
+    { key: 'bars', name: 'ab.waveBars', icon: 'waveBars' },
+    { key: 'blocks', name: 'ab.waveBlocks', icon: 'waveBlocks' },
+    { key: 'area', name: 'ab.waveArea', icon: 'waveArea' },
+    { key: 'line', name: 'ab.waveLine', icon: 'waveLine' },
+    { key: 'dots', name: 'ab.waveDots', icon: 'waveDots' },
+  ];
+
+  /** 从设置里恢复波形样式，非法值一律回落到柱状 */
+  function applyWaveStyle() {
+    const cfg = (S.state.settings && S.state.settings.audio) || {};
+    const ok = WAVE_STYLES.some((s) => s.key === cfg.waveStyle);
+    wave.style = ok ? cfg.waveStyle : 'bars';
+    if (el.wave) el.wave.dataset.style = wave.style;
+  }
+
+  /** 切换样式：立刻重画 + 写回设置，不改播放状态 */
+  function setWaveStyle(key) {
+    if (!WAVE_STYLES.some((s) => s.key === key)) return;
+    if (wave.style === key) return;
+    wave.style = key;
+    if (el.wave) el.wave.dataset.style = key;
+    drawWave(currentRatio());
+    if (!S.state.settings.audio) S.state.settings.audio = { rate: 1, volume: 0.8 };
+    S.state.settings.audio.waveStyle = key;
+    S.saveSettings();
+    const item = WAVE_STYLES.find((s) => s.key === key);
+    if (item && window.UI) UI.toast(t(item.name));
+  }
+
+  /** 「更多」按钮：弹出样式列表，当前项打勾 */
+  function openWaveMenu(ev) {
+    if (!window.UI || !UI.menu) return;
+    const items = WAVE_STYLES.map((s) => ({
+      label: t(s.name),
+      icon: s.icon,
+      on: wave.style === s.key,
+      onClick: () => setWaveStyle(s.key),
+    }));
+    UI.menu(ev, items);
   }
 
   /* ---------- 工具 ---------- */
@@ -435,8 +780,12 @@
       el.seek.value = String(Math.round(r));
       el.seek.style.setProperty('--p', Math.round(r / 10) + '%');
     }
-    /* v1.12.1（#2）：波形跟着进度染色 */
-    if (!state._seeking) drawWave(ratio);
+    /*
+     * v1.12.1（#2）：波形跟着进度染色
+     * v1.13.0（#1）：实时模式下改由 rAF 每帧重画（它同时要读频谱），
+     * 这里就不要重复画了 —— 两处都画会让进度头一帧跳两下。
+     */
+    if (!state._seeking && !wave.raf) drawWave(ratio);
     // 进度持久化（约每 4 秒一次）
     if (state.book && Math.floor(c) % 4 === 0) {
       state.book.lastTrack = state.index;
@@ -604,6 +953,8 @@
     state.book = null;
     state.tracks = [];
     clearTimeout(state._sleepHandle);
+    /* v1.13.0（#1）：关掉播放器要停掉 rAF，否则定时器会在后台一直空转 */
+    liveStop();
     el.root.classList.remove('on');
     el.root.setAttribute('aria-hidden', 'true');
     S.saveNow();
@@ -671,6 +1022,10 @@
     /* 收藏 */
     el.fav && el.fav.addEventListener('click', toggleFav);
 
+    /* v1.13.0（#2）：「更多」→ 切换波形样式 */
+    const moreBtn = q('abMoreBtn');
+    moreBtn && moreBtn.addEventListener('click', openWaveMenu);
+
     el.seek && el.seek.addEventListener('input', () => {
       state._seeking = true;
       const d = el.audio.duration;
@@ -721,10 +1076,15 @@
       if (!abSessionStart) abSessionStart = Date.now();
       if (window.REST) REST.setActive('listen', true);
       /* 播放时把当前进度重画一次：暂停时段改过尺寸可能留下旧画面 */
-      const d = el.audio.duration;
-      drawWave(isFinite(d) && d > 0 ? el.audio.currentTime / d : 0);
+      drawWave(currentRatio());
+      /* v1.13.0（#1）：开播即接上实时频谱，柱子开始随声音跳 */
+      liveStart();
     });
-    el.audio.addEventListener('pause', syncPlayIcon);
+    el.audio.addEventListener('pause', () => {
+      syncPlayIcon();
+      /* v1.13.0（#1）：暂停就落回静态峰值，避免柱子冻在最后一帧的跳动姿态 */
+      liveStop();
+    });
     el.audio.addEventListener('ended', () => next(true));
     el.audio.addEventListener('loadedmetadata', () => {
       updateTime();
@@ -793,6 +1153,8 @@
     });
 
     applyPrefs();
+    /* v1.13.0（#2）：恢复上次选的波形样式 */
+    applyWaveStyle();
   }
 
   window.AB = {
@@ -802,5 +1164,12 @@
     /* v1.12.1（#2）：供冒烟测试与调试面板检查波形状态 */
     _wave: wave,
     _drawWave: drawWave,
+    /* v1.13.0：波形样式与实时频谱的调试入口 */
+    _styles: () => WAVE_STYLES.map((s) => s.key),
+    _setStyle: setWaveStyle,
+    _style: () => wave.style,
+    _live: () => ({ on: wave.live2, raf: !!wave.raf, an: !!liveCtx.an, failed: liveCtx.failed }),
+    _liveFrame: liveFrame,
+    _barValue: barValue,
   };
 })();

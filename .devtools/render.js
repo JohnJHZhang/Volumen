@@ -239,6 +239,37 @@ async function run(win) {
       window.AB._drawWave(0.42);
       await new Promise(r => setTimeout(r, 260));
     })()`, 500);
+
+    /*
+     * v1.13.0（#1）：直播状态截图。
+     * 必须真的 play() 才有 Analyser 数据，光 seek 只能截到静态峰值——
+     * 这张图才是「波纹随声音跳」的证据。
+     */
+    await shot('r28c-audiobook-live', `(async () => {
+      const a = document.getElementById('abAudio');
+      const wait = (ms) => new Promise(r => setTimeout(r, ms));
+      try { await a.play(); } catch (_) {}
+      await wait(900);
+    })()`, 700);
+
+    /* v1.13.0（#2）：五种波形样式各一张，用于对比外观 */
+    const styles = ['bars', 'blocks', 'area', 'line', 'dots'];
+    for (const s of styles) {
+      await shot(`r28d-wave-${s}`, `(async () => {
+        const a = document.getElementById('abAudio');
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        try { await a.play(); } catch (_) {}
+        /* 夹具只有 3 秒，播放中段才看得到「已播 / 未播」的分界 */
+        if (isFinite(a.duration) && a.duration > 0) a.currentTime = a.duration * 0.38;
+        window.AB._setStyle('${s}');
+        await wait(650);
+      })()`, 400);
+    }
+    await js(`(async () => {
+      const a = document.getElementById('abAudio');
+      a.pause();
+      window.AB._setStyle('bars');
+    })()`);
     await shot('r29-audiobook-tracks', `(() => {
       document.getElementById('abListBtn').click();
     })()`, 600);
