@@ -963,6 +963,16 @@ ${navItems}
     const buf = fs.readFileSync(filePath);
     return { data: buf.toString('base64'), bytes: buf.length, name: path.basename(filePath) };
   });
+  /*
+   * v1.14.0（#1）：真正删掉壁纸文件。
+   * 以前「移除壁纸」只把 settings.wallpaper 重置成默认值，文件原地不动 ——
+   * 用户在壁纸卡片上点了移除、看着清空了，回头一看磁盘占用一分没少。
+   * 这个接口做两件事：删掉指定文件，并把目录里其余的也一并回收。
+   */
+  handle('wallpaper:remove', (rel) => {
+    const stats = store.pruneWallpapers('');
+    return { bytes: stats.bytes, files: stats.files, rel: String(rel || '') };
+  });
 
   /* --- 导出 --- */
   handle('export:text', (target, content) => {
@@ -980,6 +990,100 @@ ${navItems}
 
   /* --- 语言 --- */
   handle('i18n:menu', (labels) => buildMenu(labels));
+
+  /* ================= v1.14.0（#2）版本更新检测 ================= */
+  /*
+   * 走 GitHub 的 releases/latest 接口拿最新正式版。
+   *
+   * 为什么放主进程：渲染进程受 CSP 限制（connect-src 只有 'self' 和 folio-file:），
+   * 直接 fetch api.github.com 会被拦掉；主进程用 Electron 的 net.fetch
+   * 还能自动继承系统代理设置 —— 用户挂着公司代理时也能通。
+   *
+   * 结果做 30 分钟内存缓存：启动时自动查一次、用户点「检查更新」再查一次，
+   * 短时间内反复点不该反复打接口（GitHub 未授权限额是 60 次/小时/IP）。
+   */
+  const UPD_REPO = 'JohnJHZhang/Volumen';
+  const UPD_URL = `https://api.github.com/repos/${UPD_REPO}/releases/latest`;
+  const UPD_RELEASES = `https://github.com/${UPD_REPO}/releases`;
+  const updCache = { at: 0, data: null };
+  const UPD_TTL = 30 * 60 * 1000;
+
+  /** 语义化版本比较：a > b 返回 1，相等返回 0，小于返回 -1 */
+  function cmpVersion(a, b) {
+    const norm = (v) => String(v || '').replace(/^v/i, '').split(/[.\-+]/)
+      .map((x) => parseInt(x, 10)).map((x) => (isFinite(x) ? x : 0));
+    const A = norm(a), B = norm(b);
+    const n = Math.max(A.length, B.length);
+    for (let i = 0; i < n; i++) {
+      const x = A[i] || 0, y = B[i] || 0;
+      if (x > y) return 1;
+      if (x < y) return -1;
+    }
+    return 0;
+  }
+
+  handle('update:check', async (force) => {
+    const now = Date.now();
+    if (!force && updCache.data && now - updCache.at < UPD_TTL) {
+      return Object.assign({ cached: true }, updCache.data);
+    }
+    const cur = appVersion();
+    try {
+      const res = await net.fetch(UPD_URL, {
+        headers: {
+          /* 不带 Accept 也能用，但显式声明 GitHub 会走 v3 稳定格式 */
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'Volumen/' + cur,
+        },
+        redirect: 'follow',
+      });
+      if (!res.ok) {
+        /*
+         * 404 说明仓库还没有任何 release；403 多半是限额。
+         * 这些都是「查不到」，不是「出错」——不该在界面上报红。
+         */
+        const reason = res.status === 404 ? 'noRelease' : res.status === 403 ? 'rateLimit' : ('HTTP ' + res.status);
+        return { ok: false, reason, current: cur, releasesUrl: UPD_RELEASES };
+      }
+      const j = await res.json();
+      const latest = String(j.tag_name || '').replace(/^v/i, '');
+      const assets = (j.assets || []).map((a) => ({
+        name: a.name, size: a.size, url: a.browser_download_url,
+      }));
+      /* 按平台挑一个默认下载项，避免让用户自己在一堆文件里找 */
+      const plat = process.platform === 'darwin'
+        ? (process.arch === 'arm64' ? 'arm64.dmg' : '.dmg')
+        : 'Setup.exe';
+      const pick = assets.find((a) => a.name.endsWith(plat)) || assets[0] || null;
+      const data = {
+        ok: true,
+        current: cur,
+        latest,
+        hasUpdate: cmpVersion(latest, cur) > 0,
+        name: j.name || '',
+        notes: String(j.body || '').slice(0, 4000),
+        publishedAt: j.published_at || '',
+        pageUrl: j.html_url || UPD_RELEASES,
+        downloadUrl: pick ? pick.url : (j.html_url || UPD_RELEASES),
+        assets,
+      };
+      updCache.at = now; updCache.data = data;
+      return data;
+    } catch (e) {
+      const reason = /timeout|abort/i.test(String(e && e.message)) ? 'timeout' : 'network';
+      return { ok: false, reason, current: cur, releasesUrl: UPD_RELEASES, error: String(e && e.message || e) };
+    }
+  });
+  /* 打开下载页：交给系统浏览器，不在应用内开窗口 */
+  handle('update:open', (url) => {
+    const u = String(url || UPD_RELEASES);
+    /* 只允许 GitHub 域名，避免被诱导打开任意地址 */
+    if (!/^https:\/\/(github\.com|objects\.githubusercontent\.com)\//i.test(u)) {
+      return { ok: false, error: 'blocked' };
+    }
+    shell.openExternal(u);
+    return { ok: true };
+  });
 
   /* ================= v1.4.0 下载与缓存管理 ================= */
   handle('cache:stats', () => {
@@ -1005,7 +1109,18 @@ ${navItems}
       root: store.root(),
     };
   });
-  handle('cache:clear', (kinds) => store.clearCache(kinds));
+  /*
+   * v1.14.0（#1）：清壁纸必须连设置一起改。
+   * 只删文件的话，settings.wallpaper.rel 还指着一个不存在的路径 ——
+   * 界面上「移除壁纸」按钮还是可用的，壁纸缩略图却是一片空白，
+   * 用户会以为壁纸坏了。这里返回 clearedWallpaper 让渲染进程知道要重置。
+   */
+  handle('cache:clear', (kinds) => {
+    const r = store.clearCache(kinds);
+    const list = Array.isArray(kinds) ? kinds : [];
+    const wallCleared = list.includes('wallpapers') || list.includes('wallpaper');
+    return Object.assign({}, r, { wallCleared });
+  });
   /* v1.10.0（#1）：回收没有被索引引用的孤儿文件 */
   handle('cache:orphans', () => store.scanOrphans());
   handle('cache:purgeOrphans', () => store.purgeOrphans());
@@ -1279,18 +1394,72 @@ buildMenu(null);
   } catch (_) { /* 迁移失败不阻塞启动，最坏情况是回到空库 */ }
 })();
 
+/*
+ * v1.14.0（#3）：测试模式必须写临时目录，绝不能碰真实书库。
+ *
+ * 这是「本地缓存数据不清」和「客户端里带着测试数据」两个问题的同一个根：
+ * FOLIO_SMOKE / FOLIO_RENDER 跑的是真实 main.js，userData 也指向真实的
+ * Application Support/Volumen，于是每次截图、每次回归都会往用户的
+ * library/ 里塞测试书、测试壁纸、测试音频。跑完不清理就永久留在那儿，
+ * 而打包只会打包 src/ 与 lib/，用户拿到的安装包当然干净 —— 但开发机上
+ * 「覆盖安装后数据没清」的感受，其实是被测试数据反复污染出来的。
+ *
+ * 所以这里在 store 初始化之前把 userData 整个切到临时目录。
+ * 必须在 app.whenReady 之前完成，否则 store.init 已经拿着旧路径了。
+ */
+const TESTING = !app.isPackaged
+  && (process.env.FOLIO_SMOKE === '1' || process.env.FOLIO_RENDER === '1');
+if (TESTING) {
+  try {
+    const sandbox = path.join(os.tmpdir(), 'volumen-test-' + process.pid);
+    fs.mkdirSync(sandbox, { recursive: true });
+    app.setPath('userData', sandbox);
+  } catch (_) { /* 建不出来就退回默认路径，最坏情况是测试污染书库 */ }
+}
+
 const appRoot = path.join(app.getPath('userData'), 'library');
 
 /* 自动化验证入口（仅在设置对应环境变量时启用，正常启动完全不受影响）
    FOLIO_SMOKE=1   运行 .devtools/smoke.js 的功能断言，退出码非 0 表示有用例失败
-   FOLIO_RENDER=1  运行 .devtools/render.js 生成界面截图，输出到 .devtools/shots */
+   FOLIO_RENDER=1  运行 .devtools/render.js 生成界面截图，输出到 .devtools/shots
+   v1.14.0（#3）：打包后一律不认这两个变量 —— .devtools 不在安装包里，
+   require 会抛 MODULE_NOT_FOUND；而且正式版不该留任何测试入口。 */
 app.whenReady().then(() => {
   store.init(appRoot);
   registerProtocol();
   registerIpc();
   const w = createWindow();
 
-  if (process.env.FOLIO_RENDER === '1') {
+  /*
+   * v1.14.0（#2 补充）：升级后清一次渲染层缓存。
+   *
+   * 「覆盖安装后本地缓存数据不清」有两层含义，这是第二层：
+   * 应用从来没清理过 Electron 自己的 HTTP / Code Cache / GPU Cache。
+   * 版本一升级，src/ 里的 js、css、字体全都变了，而 Chromium 的磁盘缓存
+   * 还留着上一版的副本 —— 表现就是「装了新版，界面还是旧的」，
+   * 用户只能手动删 Application Support 才能好。
+   *
+   * 用 userData 下一个 version 标记文件判断是否换过版本：
+   * 只在版本号真的变了时清一次，同版本重启不动缓存（不影响启动速度）。
+   * 注意只清 cache，不碰 localStorage / IndexedDB / 书库。
+   */
+  try {
+    const stampFile = path.join(app.getPath('userData'), '.version');
+    const cur = appVersion();
+    let prev = '';
+    try { prev = fs.readFileSync(stampFile, 'utf8').trim(); } catch (_) {}
+    if (prev !== cur) {
+      const ses = w.webContents.session;
+      ses.clearCache().catch(() => {});
+      /* clearCodeCaches 在个别平台可能不存在，逐项 try */
+      try { ses.clearCodeCaches && ses.clearCodeCaches({}); } catch (_) {}
+      try { fs.writeFileSync(stampFile, cur, 'utf8'); } catch (_) {}
+    }
+  } catch (_) { /* 清缓存失败不该阻塞启动 */ }
+
+  const TEST_OK = !app.isPackaged;
+
+  if (TEST_OK && process.env.FOLIO_RENDER === '1') {
     w.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
         try { await require('./.devtools/render.js').run(w); } catch (e) { console.error('RENDER FATAL', e); }
@@ -1299,7 +1468,7 @@ app.whenReady().then(() => {
     });
   }
 
-  if (process.env.FOLIO_SMOKE === '1') {
+  if (TEST_OK && process.env.FOLIO_SMOKE === '1') {
     w.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
         try {

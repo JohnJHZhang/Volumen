@@ -336,6 +336,62 @@ async function run(win) {
     window.App.goto('library'); window.LIB.render();
   })()`, 600);
 
+  /* ---------- v1.14.0 ---------- */
+  try {
+    // #1 存储与缓存：壁纸分区现在可清理（截图里那张圈的卡片）
+    await js(`(async () => {
+      const wp = ${JSON.stringify(path.join(ROOT, '.devtools/fixtures/wall.jpg'))};
+      if (window.folio && wp) {
+        const r = await window.folio.importWallpaper(wp);
+        if (r && r.ok) window.S.state.settings.wallpaper.rel = r.data.rel;
+      }
+      window.App.goto('settings');
+      window.SETTINGS.showSetCat('storage');
+      await window.SETTINGS.refreshCacheNow && window.SETTINGS.refreshCacheNow();
+      window.SETTINGS.render();
+      window.SETTINGS.showSetCat('storage');
+    })()`, 900);
+    await shot('r36-cache-wallpaper', `(() => {
+      const g = document.getElementById('cacheGrid');
+      if (g) g.scrollIntoView({ block: 'center' });
+    })()`, 600);
+
+    // #2 关于页更新区块：造一份「有新版」结果，走真实渲染
+    await js(`(() => {
+      window.App.goto('settings');
+      window.SETTINGS.showSetCat('about');
+      if (window.UPD) {
+        window.UPD.state().last = {
+          ok: true, current: (window.S.state.sys || {}).version || '1.14.0',
+          latest: '1.15.0', hasUpdate: true,
+          downloadUrl: 'https://github.com/JohnJHZhang/Volumen/releases',
+          pageUrl: 'https://github.com/JohnJHZhang/Volumen/releases',
+        };
+        window.UPD._syncBadge(); window.UPD._syncRow();
+      }
+    })()`, 600);
+    await shot('r37-about-update', `(() => {
+      const r = document.getElementById('updRow');
+      if (r) r.scrollIntoView({ block: 'center' });
+    })()`, 600);
+
+    // #2 侧栏徽标高亮态（整屏，能看到左下角那个 v1.14.0 → v1.15.0）
+    await shot('r38-badge-dark', `(() => {
+      window.S.state.settings.theme='dark'; window.SETTINGS.applyTheme();
+      window.App.goto('library'); window.LIB.render();
+    })()`, 700);
+
+    // 还原
+    await js(`(async () => {
+      window.S.state.settings.theme='light'; window.SETTINGS.applyTheme();
+      window.S.state.settings.wallpaper = Object.assign({}, window.S.DEFAULT_SETTINGS.wallpaper);
+      window.SETTINGS.applyTheme();
+      window.SETTINGS.refreshWallpaperUI();
+      if (window.UPD) { window.UPD.state().last = null; window.UPD._syncBadge(); window.UPD._syncRow(); }
+      window.App.goto('library'); window.LIB.render();
+    })()`);
+  } catch (err) { console.log('STEP v1.14.0 failed:', err.message); }
+
   const e = await js(`window.__E__`);
   console.log('renderer errors:', JSON.stringify(e));
   console.log('shots written to', SHOTS);

@@ -429,11 +429,18 @@
     const parts = r.data.parts || {};
     $('#cacheGrid').innerHTML = ORDER.filter((k) => LABEL[k]).map((k) => {
       const v = parts[k] || { bytes: 0, files: 0 };
-      const clearable = k === 'tmp' || k === 'comics' || k === 'avatars';
-      return `<div class="cache-cell" data-kind="${k}" ${clearable ? 'data-clearable="1"' : ''}>
+      /*
+       * v1.14.0（#1）：可清理范围扩大到壁纸。
+       * 以前只有 tmp / comics / avatars 三块能点，壁纸那块明明占了 12MB、
+       * 117 个文件，却既不可点、也没有任何入口 —— 用户在截图里圈出来的就是这个。
+       */
+      const clearable = k === 'tmp' || k === 'comics' || k === 'avatars' || k === 'wallpapers';
+      /* 占着空间才有「可清理」的意义，0 字节的卡片点了也是白点 */
+      const showClear = clearable && (v.bytes || 0) > 0;
+      return `<div class="cache-cell" data-kind="${k}" ${showClear ? 'data-clearable="1"' : ''}>
         <div class="ck">${esc(t(LABEL[k]))}</div>
         <div class="cv">${esc(U.fmtBytes(v.bytes || 0))}</div>
-        <div class="cf">${v.files || 0} ${esc(t('set.filesShort'))}${clearable ? ' · ' + esc(t('set.clearable')) : ''}</div>
+        <div class="cf">${v.files || 0} ${esc(t('set.filesShort'))}${showClear ? ' · ' + esc(t('set.clearable')) : ''}</div>
       </div>`;
     }).join('');
     $('#cacheTotalText').textContent = t('set.cacheTotal', {
@@ -485,10 +492,20 @@
         const ok = await UI.confirm(t('set.cacheClearConfirm', { name: t(LABEL[kind] || kind) }));
         if (!ok) return;
         const cr = await window.folio.clearCache([kind]);
-        if (cr.ok) {
-          UI.toast(t('set.cacheCleared', { size: U.fmtBytes(cr.data.bytes || 0) }));
-          refreshCache(); refreshStorage();
-        } else UI.toast(t('msg.err', { msg: cr.error }), 'err');
+        if (!cr.ok) { UI.toast(t('msg.err', { msg: cr.error }), 'err'); return; }
+        /*
+         * v1.14.0（#1）：清了壁纸就把设置里的 rel 一起抹掉。
+         * 否则设置还指着一个已经不存在的文件 —— 缩略图空白、
+         * 「移除壁纸」按钮却还是可用态，看着像坏了。
+         */
+        if (cr.data && cr.data.wallCleared) {
+          st().wallpaper = Object.assign({}, window.S.DEFAULT_SETTINGS.wallpaper);
+          S.saveSettings();
+          SET.applyTheme();
+          refreshWallpaperUI();
+        }
+        UI.toast(t('set.cacheCleared', { size: U.fmtBytes(cr.data.bytes || 0) }));
+        refreshCache(); refreshStorage();
       });
     });
   }
@@ -804,11 +821,27 @@
       UI.toast(t('set.wallpaper.active', { name: r.data.name }));
     });
 
-    $('#wpClear').addEventListener('click', () => {
+    $('#wpClear').addEventListener('click', async () => {
+      /*
+       * v1.14.0（#1）：以前这里只把 settings.wallpaper 重置成默认值，
+       * 磁盘上的文件原地不动 —— 用户点了「移除壁纸」、界面也清空了，
+       * 但缓存分区里的占用一分没少，时间一长就攒成 12MB / 117 个文件。
+       * 现在真的删，删完顺手刷新缓存卡片。
+       */
+      const rel = st().wallpaper.rel || '';
       st().wallpaper = Object.assign({}, window.S.DEFAULT_SETTINGS.wallpaper);
       S.saveSettings();
       SET.applyTheme();
       refreshWallpaperUI();
+      let freed = 0;
+      try {
+        const r = await window.folio.removeWallpaper(rel);
+        if (r && r.ok) freed = (r.data && r.data.bytes) || 0;
+      } catch (_) { /* 删文件失败不影响「已移除」这个结果 */ }
+      refreshCache(); refreshStorage();
+      UI.toast(freed > 0
+        ? t('set.cacheCleared', { size: U.fmtBytes(freed) })
+        : t('set.wallpaper.cleared'));
     });
 
     $$('#wpFitSeg button').forEach((b) => b.addEventListener('click', () => {
@@ -991,6 +1024,8 @@
   SET.refreshStorage = refreshStorage;
   SET.refreshAbout = refreshAbout;
   SET.refreshWallpaperUI = refreshWallpaperUI;
+  /* v1.14.0：截图与调试用 —— 让外部能直接刷新缓存网格 */
+  SET.refreshCacheNow = refreshCache;
 
   /* 系统主题变化 */
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {

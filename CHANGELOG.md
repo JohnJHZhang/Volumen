@@ -4,6 +4,59 @@
 
 ---
 
+## v1.14.0 — 2026-12-14
+
+第十九个公开版本，**2 项修复 + 1 项新增**。能删掉的壁纸、会自己看新版的软件、不再污染书库的测试。
+
+完整说明见 [RELEASE-v1.14.0.md](RELEASE-v1.14.0.md)。
+
+---
+
+### 一、修复：壁纸删不掉、也管不了
+
+**根因**：壁纸文件名由 `hashId(文件大小 + 当前毫秒)` 生成，**每次导入必然是新文件名**。`settings.wallpaper.rel` 只指向最新那张，旧的那张没有任何引用、也没有任何入口能删。开发机上实测攒了 **117 个文件 / 12.1 MB**。
+
+同时 `CACHE_KINDS` 里没有 `wallpapers` 分区，所以「存储与缓存」里那张壁纸卡片既不可点、也不显示「可清理」——用户在截图里圈的就是它。
+
+**改法**：`saveWallpaper()` 写完新文件立刻 `pruneWallpapers(rel)` 扫一遍目录、除当前这张其余全删，**壁纸目录恒定只剩 1 个文件**；`CACHE_KINDS` 加 `wallpapers` 使分区可清；`cache:clear` 返回 `wallCleared` 标志，前端据此把 `settings.wallpaper` 归零并刷新主题（否则设置还指着已删文件：缩略图空白、按钮却可用）；「移除壁纸」改走新的 `wallpaper:remove` IPC **真删文件**——原来只重置设置，磁盘一点没少。
+
+顺带修掉：**0 字节的卡片不再显示为可点**。
+
+验证：连续导入 4 次，目录里始终 1 个文件 / 70 B；清理释放 70 B 后归零；移除后文件数 1 → 0、`rel` 变空串。
+
+---
+
+### 二、新增：版本更新检测
+
+**为什么必须放主进程**：渲染进程 CSP 是 `connect-src 'self' folio-file:`，`api.github.com` 不在白名单，页内 `fetch` 必被拦。检测逻辑全写在主进程，用 `net.fetch` 请求（自动继承系统代理），`ipcMain.handle('update:check')` 暴露给渲染层。
+
+**检测**：请求 GitHub `releases/latest`，`tag_name` 去 `v` 前缀后与本地做语义化比较（逐段按数字比、缺失段补 0，兼容 `1.10.0` 这类多位数段）。按平台自动挑下载项：macOS 优先 `arm64.dmg`，Windows 找 `Setup.exe`。
+
+**三个克制**：
+- **30 分钟内存缓存**，避免反复点打爆 GitHub 未授权限额（60 次/小时/IP），带 `force` 才绕过
+- **启动后延后 2.6 秒**才请求，避开书库加载 / 字体加载 / 首页统计的并发高峰
+- **`update:open` 只放行 `github.com` 与 `objects.githubusercontent.com`**，外部链接不校验域名就等于让人能诱导打开任意地址
+
+**界面**：侧栏版本号从只读 `<span>` 改成 `<button>`（键盘可达），有新版时变强调色底 + 白字 + 呼吸光晕，文案 `v1.14.0 → v1.15.0`，点一下直接去下载页。「关于」页新增「软件更新」一行，状态覆盖检查中 / 从未检查 / 发现新版（附「前往下载」）/ 已是最新 / 检查失败（细分请求过频、仓库无正式版本、网络错误），下方「启动时自动检查」开关可关。
+
+**升级后清旧缓存**：「覆盖安装后数据不清」的第二层含义是应用从没清过 Electron 自己的 HTTP / Code Cache。`src/` 里的 js、css、字体全变了，Chromium 磁盘缓存还留着上一版副本——表现是「装了新版界面还是旧的」。现在用 `userData/.version` 标记判断版本变化，变了才 `clearCache()` + `clearCodeCaches()` 一次，同版本重启不动（不影响启动速度）。**只清 cache，不碰 localStorage / IndexedDB / 书库。**
+
+---
+
+### 三、修复：客户端不该带着测试数据
+
+**真正的根因不是打包**。`build.files` 白名单一直只有 `main.js` / `preload.js` / `lib` / `src` / `assets` / `package.json`，解包 asar 核对过，里面没有任何 fixture。
+
+污染源是 `FOLIO_SMOKE` / `FOLIO_RENDER` 跑的是**真实 main.js**，`appRoot` 指向真实的 `Application Support/Volumen/library`。每次截图、每次回归都往真实书库塞测试书、测试壁纸、测试音频，跑完不清理就永久留下；覆盖安装当然清不掉——那本来就在用户的资料目录里。
+
+**改法**：在 `store.init(appRoot)` **之前**判断测试模式，把 `userData` 整个切到 `os.tmpdir()/volumen-test-<pid>`。位置很关键——`store.init` 一旦拿着旧路径初始化完，再 `setPath` 就没用了。`whenReady` 里两个测试入口加 `!app.isPackaged` 前置条件：打包版里 `.devtools` 不存在，`require` 会抛 `MODULE_NOT_FOUND`，正式版也不该留测试入口。
+
+沙箱目录按进程号区分，跑完留在 tmp 由系统回收，**不再有脏数据沉淀**。
+
+验证：运行中 `userData` 为 `/var/folders/.../T/volumen-test-93598`，`sys.dataRoot` 落在其下；运行前后真实书库 `index.json` 的 mtime **完全一致**。
+
+---
+
 ## v1.13.0 — 2026-12-14
 
 第十八个公开版本，**2 项功能**。波纹图从「静态图形 + 进度染色」变成真的跟着声音跳，并支持切换五种外观。

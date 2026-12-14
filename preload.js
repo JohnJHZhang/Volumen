@@ -80,6 +80,8 @@ contextBridge.exposeInMainWorld('folio', {
   // 壁纸
   importWallpaper: (p) => invoke('wallpaper:import', p),
   readWallpaper: (p) => invoke('wallpaper:read', p),
+  /* v1.14.0（#1）：移除壁纸时要真的删文件，不能只改设置 */
+  removeWallpaper: (rel) => invoke('wallpaper:remove', rel),
 
   // 导出
   exportText: (p, c) => invoke('export:text', p, c),
@@ -89,6 +91,9 @@ contextBridge.exposeInMainWorld('folio', {
   // v1.4.0：下载与缓存管理
   cacheStats: () => invoke('cache:stats'),
   clearCache: (kinds) => invoke('cache:clear', kinds),
+  /* v1.14.0（#2）：版本更新检测 */
+  checkUpdate: (force) => invoke('update:check', force),
+  openUpdate: (url) => invoke('update:open', url),
   // v1.10.0（#1）：扫描 / 回收无主文件（索引已不引用，但还占磁盘）
   scanOrphans: () => invoke('cache:orphans'),
   purgeOrphans: () => invoke('cache:purgeOrphans'),

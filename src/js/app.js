@@ -224,7 +224,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.13.0');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.14.0');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -762,7 +762,13 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.13.0');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.14.0');
+    /*
+     * v1.14.0（#2）：版本更新检测。
+     * 放在这里（而不是 init 一开头）是为了让书库渲染、字体加载先跑完；
+     * autoCheck 内部还会再等 2.6 秒才真正发请求，冷启动不受影响。
+     */
+    if (window.UPD) UPD.init();
     /*
      * 左下角外链统一走系统浏览器。
      * 不用 <a target="_blank">：Electron 里会新开一个应用内窗口，

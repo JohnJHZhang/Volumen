@@ -55,6 +55,8 @@
       viewMode: 'grid', sortKey: 'added', sortDir: 'desc', filterType: 'all' },
     /* 有声书播放器偏好；v1.13.0 增加 waveStyle（波形外观） */
     audio: { rate: 1, volume: 0.8, waveStyle: 'bars' },
+    /* v1.14.0（#2）：启动时自动检查 GitHub 新版本 */
+    autoCheckUpdate: true,
     // 壁纸：light/dark 各自一套清晰度参数
     wallpaper: {
       rel: '',            // 相对资料库路径

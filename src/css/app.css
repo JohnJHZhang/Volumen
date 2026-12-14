@@ -1909,8 +1909,27 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 9.5px; font-variant-numeric: tabular-nums;
   padding: 1px 5px; border-radius: 5px;
   background: var(--bg-sunken); color: var(--text-3);
+  /* v1.14.0（#2）：从 <span> 改成 <button>，样式要一起收干净 */
+  border: none; font-family: inherit; line-height: 1.5;
+  cursor: default; transition: background .15s, color .15s;
 }
 [data-theme="dark"] .au-ver { background: rgba(255,255,255,.07); }
+/* 有新版：强调色底 + 白字 + 呼吸光晕，这是一整屏里唯一该抢眼的东西 */
+.au-ver.has-update {
+  cursor: pointer;
+  background: var(--accent); color: #fff;
+  font-weight: 620;
+  animation: verPulse 2.4s ease-in-out infinite;
+}
+.au-ver.has-update:hover { filter: brightness(1.08); }
+[data-theme="dark"] .au-ver.has-update { background: var(--accent); color: #fff; }
+@keyframes verPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0, 113, 227, .34); }
+  50% { box-shadow: 0 0 0 4px rgba(0, 113, 227, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .au-ver.has-update { animation: none; }
+}
 .au-link {
   display: flex; align-items: center; gap: 4px;
   font-size: 10px; color: var(--text-3); text-decoration: none;
@@ -2792,9 +2811,26 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 9px;
   padding: 9px 11px;
   background: var(--bg-sunken);
-  transition: border-color .15s;
+  transition: border-color .15s, background .15s;
 }
 .cache-cell:hover { border-color: var(--line-strong); }
+/*
+ * v1.14.0（#1）：可清理的卡片必须看得出来能点。
+ * 以前只有 hover 时边框变深一点，跟不可点的卡片几乎没差别 ——
+ * 用户根本不知道点它就能释放空间，于是「壁纸占了 12MB 却删不掉」。
+ */
+.cache-cell[data-clearable] { cursor: pointer; position: relative; }
+.cache-cell[data-clearable]:hover {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-sunken));
+}
+.cache-cell[data-clearable]::after {
+  content: '';
+  position: absolute; top: 8px; right: 8px;
+  width: 5px; height: 5px; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 62%, transparent);
+}
+.cache-cell[data-clearable]:hover::after { background: var(--accent); }
 .cache-cell .ck { font-size: 10.5px; color: var(--text-3); letter-spacing: .02em; }
 .cache-cell .cv { font-size: 13px; font-weight: 620; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .cache-cell .cf { font-size: 10px; color: var(--text-3); margin-top: 1px; }
