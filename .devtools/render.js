@@ -221,6 +221,24 @@ async function run(win) {
     await js(`(() => { window.App.goto('library'); window.S.state.settings.viewMode='grid'; window.LIB.render(); })()`);
     await shot('r27-library-audiobooks', null, 500);
     await shot('r28-audiobook-player', `(async () => { window.AB.open(${JSON.stringify(aboId)}); })()`, 900);
+    /*
+     * v1.12.1（#2）：再截一张「播放到中段」的图。
+     * 波形靠「已播放满色 / 未播放淡色」区分进度，静止态看不出这个分界，
+     * 只截静止态等于没验证到最关键的那半。
+     */
+    await shot('r28b-audiobook-progress', `(async () => {
+      const a = document.getElementById('abAudio');
+      await new Promise((r) => {
+        if (isFinite(a.duration) && a.duration > 0) return r();
+        a.addEventListener('loadedmetadata', r, { once: true });
+        setTimeout(r, 1500);
+      });
+      if (isFinite(a.duration) && a.duration > 0) {
+        a.currentTime = a.duration * 0.42;
+      }
+      window.AB._drawWave(0.42);
+      await new Promise(r => setTimeout(r, 260));
+    })()`, 500);
     await shot('r29-audiobook-tracks', `(() => {
       document.getElementById('abListBtn').click();
     })()`, 600);

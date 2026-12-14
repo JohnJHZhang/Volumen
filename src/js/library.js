@@ -424,6 +424,8 @@
       const lq = (S.state.localQuery && S.state.localQuery[S.state.view]) || '';
       const filtering = !!(S.state.query || lq || S.state.settings.filterType !== 'all' || S.state.shelfId);
       body.appendChild(renderEmpty(filtering));
+      /* v1.12.1（#1）：列表空了，详情面板不能再挂着上一本 */
+      LIB.syncDetailWithList();
       return;
     }
 
@@ -434,6 +436,12 @@
     else body.appendChild(renderGrid(list));
 
     bindRows(body);
+    /*
+     * v1.12.1（#1）：列表重建后，detailId 指向的条目可能已经不在当前列表里
+     * （切模块 / 搜索 / 筛选 / 分组都能造成）。这里统一收口，
+     * 否则右侧会一直显示一本「在别处」的书，看着像选中了却又没高亮。
+     */
+    LIB.syncDetailWithList();
   };
 
   function rowId(target) {
@@ -478,6 +486,18 @@
       }
       // 单击选中 → 详情；双击 → 阅读
       LIB.select(id, false);
+    });
+
+    /*
+     * v1.12.1（#1）：点列表空白处取消选中。
+     * 原来只有「选中」没有「取消」，用户想让详情面板空下来只能去点别的书，
+     * 结果面板永远挂着一本，看起来像是「未选中却显示了上一本」。
+     */
+    root.addEventListener('click', (e) => {
+      if (e.target.closest('[data-id]')) return;
+      if (e.target.closest('th[data-sort]')) return;
+      if (S.state.selectMode) return;
+      LIB.clearSelection();
     });
 
     root.addEventListener('dblclick', (e) => {
@@ -543,6 +563,39 @@
       });
     }
     if (!S.state.settings.detailOpen) LIB.toggleDetail(true);
+  };
+
+  /**
+   * v1.12.1（#1）：取消选中，详情面板回到空态。
+   * 点空白处、切换模块、列表重渲染后当前条目不再可见时都会调用。
+   */
+  LIB.clearSelection = function () {
+    if (!S.state.detailId) return;
+    S.state.detailId = null;
+    LIB.renderDetail();
+    const body = listBody();
+    if (body) {
+      U.$$('.sel', body).forEach((n) => n.classList.remove('sel'));
+      U.$$('.card', body).forEach((n) => {
+        const cw = n.querySelector('.cover-wrap');
+        if (cw) cw.style.boxShadow = '';
+      });
+    }
+  };
+
+  /**
+   * v1.12.1（#1）：详情面板显示的条目是否仍属于当前列表。
+   *
+   * 「未选中却显示上一本」最容易复现的两条路径，都是列表换了一批
+   * 而 detailId 没跟着失效：
+   *   ① 换了模块（书架 → 收藏，收藏里没有那本）；
+   *   ② 模块内的搜索 / 筛选 / 分组把当前条目过滤掉了。
+   * 两条的共同特征都是「detailId 仍在库里，但不在 filtered() 里」。
+   */
+  LIB.syncDetailWithList = function () {
+    if (!S.state.detailId) return;
+    const still = S.filtered().some((b) => b.id === S.state.detailId);
+    if (!still) LIB.clearSelection();
   };
 
   LIB.enterSelect = function () {
@@ -705,6 +758,15 @@
     const box = $('#detailBody');
     const b = S.state.detailId ? S.findBook(S.state.detailId) : null;
     if (!b) {
+      /*
+       * v1.12.1（#1）：详情面板「未选中却仍显示上一本」的收口点。
+       *
+       * detailId 指向的书不在了（被删、被移进隐私空间、换了书库），
+       * 或者压根没选中，都走这里。除了清空面板，还要把 detailId 抹掉：
+       * 否则它会一直指向一本不存在的书，下次任何一次 renderDetail()
+       * 都还得靠「找不到」来兜底，选中态也永远是脏的。
+       */
+      S.state.detailId = null;
       box.innerHTML = '';
       const d = el('div', 'd-empty');
       d.innerHTML = `${ICON.panel}<div>${esc(t('detail.emptyHint'))}</div>`;

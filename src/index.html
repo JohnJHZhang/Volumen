@@ -100,7 +100,7 @@
         <div class="author-box">
           <div class="au-line">
             <span class="au-copy">©</span><span class="au-id">JohnJHZhang</span>
-            <span class="au-ver" id="appVersion">v1.12.0</span>
+            <span class="au-ver" id="appVersion">v1.12.1</span>
           </div>
           <a class="au-link" id="auGithub" href="https://github.com/JohnJHZhang/Volumen" title="github.com/JohnJHZhang/Volumen">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
@@ -1116,7 +1116,7 @@
                 <div class="about-card">
                   <div class="about-logo"><img src="../assets/logo-256.png" alt="竹卷 · Volumen"></div>
                   <div class="about-name">竹卷 · Volumen</div>
-                  <div class="about-ver" id="aboutVer">v1.12.0</div>
+                  <div class="about-ver" id="aboutVer">v1.12.1</div>
                   <div class="about-desc" data-i18n="set.privacy">所有书籍与设置均保存在本机，不上传任何数据。</div>
                   <div class="about-meta" id="aboutMeta"></div>
                 </div>
@@ -1264,6 +1264,11 @@
 </div>
 
 <!-- 有声书播放器 -->
+<!--
+  v1.12.1（#2）：有声书播放器改版。
+  左「舞台」右「文件列表」双栏：舞台内是封面 + 彩色波形 + 曲名 + 进度 + 主控区。
+  波形用 canvas 画（频谱式的彩色竖条），点击即可 seek；右侧列表常驻，点行即切轨。
+-->
 <div class="abook" id="abook">
   <div class="ab-bar">
     <button class="icon-btn" id="abClose" title="退出"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
@@ -1276,20 +1281,43 @@
     <button class="icon-btn" id="abListBtn" title="章节"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
   </div>
 
-  <div class="ab-main">
-    <div class="ab-art" id="abArt">
-      <div class="ab-art-ph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></div>
-    </div>
-    <div class="ab-side">
-      <div class="ab-track" id="abTrackName">—</div>
-      <div class="ab-times"><span id="abCur">0:00</span><span id="abDur">0:00</span></div>
-      <input type="range" class="ab-seek" id="abSeek" min="0" max="1000" value="0" step="1">
+  <div class="ab-body">
+    <div class="ab-stage">
+      <div class="ab-art" id="abArt">
+        <div class="ab-art-ph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></div>
+      </div>
+
+      <div class="ab-wavewrap" id="abWaveWrap">
+        <canvas class="ab-wave" id="abWave"></canvas>
+        <div class="ab-wave-hint" id="abWaveHint" data-i18n="ab.waveHint">点击波形跳转</div>
+      </div>
+
+      <div class="ab-songbar">
+        <button class="ab-heart" id="abFav" title="收藏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.3l-1.1-1a13.4 13.4 0 0 1-4.2-3.9A8.5 8.5 0 0 1 4.6 10a4.4 4.4 0 0 1 7.4-3.2A4.4 4.4 0 0 1 19.4 10c0 1.8-.7 3.5-2.1 5.4a13.4 13.4 0 0 1-4.2 3.9z"/></svg></button>
+        <div class="ab-songname" id="abTrackName">—</div>
+        <div class="ab-songmore" id="abMore">
+          <button class="ab-more-btn" id="abMoreBtn" title="更多"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
+        </div>
+      </div>
+
+      <div class="ab-progress">
+        <input type="range" class="ab-seek" id="abSeek" min="0" max="1000" value="0" step="1" aria-label="进度">
+        <div class="ab-times"><span id="abCur">0:00</span><span id="abDur">0:00</span></div>
+      </div>
+
       <div class="ab-ctrl">
         <button class="ab-btn" id="abPrev" title="上一段"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6v12L8 12zM6 6v12"/></svg></button>
         <button class="ab-btn ab-btn-main" id="abPlay"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg></button>
         <button class="ab-btn" id="abNext" title="下一段"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M6 6v12l10-6zM18 6v12"/></svg></button>
       </div>
-      <div class="ab-opts">
+
+      <div class="ab-bottom">
+        <div class="ab-opt ab-opt-vol">
+          <span class="n" data-i18n="ab.volume">音量</span>
+          <svg class="ab-vol-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 9.5h3.2L12 5.8v12.4L7.2 14.5H4z"/></svg>
+          <input type="range" id="abVolume" min="0" max="100" value="80" step="1">
+          <span class="v" id="abVolumeVal">80</span>
+        </div>
         <div class="ab-opt">
           <span class="n" data-i18n="ab.speed">倍速</span>
           <div class="seg ab-rate" id="abRate">
@@ -1299,11 +1327,6 @@
             <button data-rate="1.5">1.5×</button>
             <button data-rate="2">2×</button>
           </div>
-        </div>
-        <div class="ab-opt">
-          <span class="n" data-i18n="ab.volume">音量</span>
-          <input type="range" id="abVolume" min="0" max="100" value="80" step="1">
-          <span class="v" id="abVolumeVal">80</span>
         </div>
         <div class="ab-opt">
           <span class="n" data-i18n="ab.sleepTimer">定时关闭</span>
@@ -1316,9 +1339,10 @@
         </div>
       </div>
     </div>
+
+    <aside class="ab-tracks" id="abTracks" aria-label="文件列表"></aside>
   </div>
 
-  <div class="ab-tracks" id="abTracks"></div>
   <audio id="abAudio" preload="metadata"></audio>
 </div>
 
