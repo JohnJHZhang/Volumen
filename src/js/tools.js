@@ -613,17 +613,30 @@
 
     try {
       const r = await window.folio.makerProbe(url, { keyword: String((kwEl && kwEl.value) || '').trim() });
-      if (!r.ok) {
-        UI.toast(t('msg.err', { msg: r.error }), 'err');
-        mkState.steps.push({ name: t('src.maker.failed'), ok: false, detail: r.error || '' });
+      /*
+       * v1.17.3：主进程的 IPC 包装固定返回 {ok:true,data}，探测失败时
+       * data.ok 才是 false（例如站点打不开、没找到搜索入口）。老实现只看
+       * r.ok，于是失败会被当成成功：结果卡显示成「— / 不完整 / 0」，
+       * 真正的错误提示反而丢了。这里按 data.ok 判，失败时把主进程已经
+       * 产出的失败步骤画出来，并弹一条可读的错误。
+       */
+      const data = r && r.ok ? r.data : null;
+      if (!r.ok || !data || data.ok === false) {
+        const msg = (data && data.error) || r.error || '';
+        UI.toast(t('msg.err', { msg }), 'err');
+        if (data && Array.isArray(data.steps) && data.steps.length) {
+          mkState.steps = data.steps;
+        } else {
+          mkState.steps.push({ name: t('src.maker.failed'), ok: false, detail: msg });
+        }
         paintMakerSteps(mkState.steps);
         return;
       }
-      mkState.result = r.data;
-      mkState.steps = (r.data && r.data.steps) || mkState.steps;
+      mkState.result = data;
+      mkState.steps = (data && data.steps) || mkState.steps;
       paintMakerSteps(mkState.steps);
-      paintMakerResult(r.data);
-      UI.toast(t('src.maker.done', { name: (r.data.source && r.data.source.bookSourceName) || '' }));
+      paintMakerResult(data);
+      UI.toast(t('src.maker.done', { name: (data.source && data.source.bookSourceName) || '' }));
     } catch (e) {
       UI.toast(t('msg.err', { msg: String(e && e.message || e) }), 'err');
     } finally {

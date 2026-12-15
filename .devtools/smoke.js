@@ -2955,6 +2955,49 @@ async function run(win) {
     !bm1172.error && bm1172.inAll && bm1172.chipCount === '1',
     bm1172.error || `inAll=${bm1172.inAll} chip="${bm1172.chipCount}"`);
 
+  /* ---------------- v1.17.3 一键制作书源 ---------------- */
+  /*
+   * #1 制作器：账号「匹配到 40 条」其实是导航菜单。主进程的识别逻辑在
+   * lib/source-maker.js（scripts/verify-1.17.3.js 里已有 59 项断言），
+   * 这里只验证渲染层的三件事：桥还在、坏网址给的是可读错误而不是异常、
+   * 面板与版本号都对。
+   */
+  const mk1173 = await js(`(async () => {
+    const out = {};
+    out.hasProbe = typeof window.folio.makerProbe === 'function';
+    try {
+      /* 空串：主进程直接抛「请输入站点网址」；本机不可达端口：探测失败但 IPC 成功 */
+      const r0 = await window.folio.makerProbe('', {});
+      out.emptyOk = !!(r0 && r0.ok === false);
+      out.emptyErr = (r0 && r0.error) || '';
+      const r1 = await window.folio.makerProbe('http://127.0.0.1:1', {});
+      out.failWrapped = !!(r1 && r1.ok === true && r1.data && r1.data.ok === false);
+      out.failSteps = (r1 && r1.data && Array.isArray(r1.data.steps) && r1.data.steps.length) || 0;
+      out.failErr = (r1 && r1.data && r1.data.error) || '';
+    } catch (e) {
+      out.emptyOk = false; out.emptyErr = 'THROW:' + (e && e.message || e);
+    }
+    window.App.goto('sources');
+    window.TOOLS.showPanel('maker');
+    await new Promise(r => setTimeout(r, 160));
+    out.hasSteps = !!document.getElementById('mkSteps');
+    out.hasUrl = !!document.getElementById('mkUrl');
+    out.hasGo = !!document.getElementById('mkGo');
+    const v = document.getElementById('appVersion');
+    out.version = v ? v.textContent.trim() : '';
+    window.TOOLS.showPanel(null);
+    return out;
+  })()`);
+  log('v1.17.3 maker: 空网址被拦下，失败结果按 data.ok=false 返回（渲染层据此报错）',
+    !mk1173.error && mk1173.hasProbe && mk1173.emptyOk && /请输入站点网址/.test(mk1173.emptyErr || '') &&
+    mk1173.failWrapped && mk1173.failSteps > 0 && /无法访问/.test(mk1173.failErr || ''),
+    mk1173.error || `probe=${mk1173.hasProbe} empty="${mk1173.emptyErr}" wrapped=${mk1173.failWrapped} steps=${mk1173.failSteps} err="${mk1173.failErr}"`);
+  log('v1.17.3 maker: 制作器面板（输入 / 生成 / 步骤区）都在',
+    !mk1173.error && mk1173.hasSteps && mk1173.hasUrl && mk1173.hasGo,
+    mk1173.error || `steps=${mk1173.hasSteps} url=${mk1173.hasUrl} go=${mk1173.hasGo}`);
+  log('v1.17.3 version: 侧栏版本号显示 v1.17.3',
+    !mk1173.error && mk1173.version === 'v1.17.3', mk1173.error || mk1173.version);
+
   /* ---- v1.15.0 新增截图：#6 空态瘦身 / #3 净化规则 / #4 一键制作书源 ---- */
   await shot('24-search-empty-slim', `(async () => {
     const w = (ms) => new Promise(r => setTimeout(r, ms));

@@ -4,6 +4,52 @@
 
 ---
 
+## v1.17.3 — 2026-12-15
+
+第二十五个公开版本，**修订号递增**，无破坏性变更。修「一键制作书源」把导航菜单当搜索结果的事故，并按《阅读3.0书源制作记录》补齐 POST 搜索、翻页与发现规则。
+
+完整说明见 [RELEASE-v1.17.3.md](RELEASE-v1.17.3.md)。
+
+---
+
+### 一、修复：一键制作书源把导航菜单当搜索结果
+
+对 `piaotia.com` 制作时，步骤面板出现 `匹配到 40 条`、`规则 .grid tr · 首条「作者」`，后续环节全盘落空：那 40 条里是导航菜单与分类入口，没有一本书，界面却仍画出一张「成功」结果卡。
+
+三层原因：① 列表识别没有噪声过滤，`.grid tr` / `ul > li` 直接命中导航与表头；② 打分只看条目数与结构，不看重复率、分类路径占比与书名长度分布；③ 首页明明有 44 条真书却从不使用；④ 渲染层 `runMaker` 只看 `r.ok`，把 `data.ok === false` 的失败当成成功。
+
+修法：新增 `isNoiseTitle` / `isNoiseHref` / `CATEGORY_PATH_RE` / `GENRE_WORDS` 过滤噪声；重写 `scoreOf`（重复率惩罚、id 占比、深层路径占比、分类与题材占比惩罚、单模板成批加分等，低于 40 分丢弃）；新增 `verifyChain` 对候选走「详情 → 目录 → 正文」端到端回溯；搜索全空时用首页书单兜底并如实注明；`runMaker` 改为按 `data.ok === false` 报错并原样渲染步骤。
+
+真实站点现在能探出：44 条首页书单 → `h1` 书名「傲世九重天」 → 跟随「(查看全部章节)」得 2708 章目录；章节页 HTML 缺 `<body>`、正文裸露无容器，如实报「需要手工指定正文规则」。
+
+---
+
+### 二、按《阅读3.0书源制作记录》补齐制作能力
+
+`lib/extract.js` 早已支持 `@XPath:` / 裸 XPath / `<js>` / `@js:` / `##regex##` / `@css:`，`lib/source-engine.js` 早已支持顶层 `,{options}` 与 `{{page}}`，缺的是制作器的产出，本版补上：
+
+- POST 搜索：`legadoPostUrl(url, body)` 产出 `${url},{'method':'POST','body':'...'}`；表单 hidden / radio / checkbox / select 默认值一并带入
+- 翻页：`withPageParam` 在页面出现 `page=\d` 或 `name="page"` 时给 GET `url` 或 POST `body` 追加 `{{page}}`
+- 发现规则：`exploreFromHome` 产出 `分类名::/path`，写入 `enabledExplore` / `exploreUrl`
+- 搜索表单：`searchFromHome` 重写，把各控件默认值拼进查询串，保证关键字字段名为键、`{{key}}` 为值
+
+---
+
+### 三、鲁棒性
+
+- `sameDoc`：识别「搜索无结果返回首页」，不当作有效候选
+- 反爬壳识别：首页 / 详情 / 章节三处接入 `P.isShellPage`，命中给出可读错误并提示 `##{"webView":true}`；遇 Cloudflare Error 1015 如实报「被拦截」
+- 目录计数：`probeToc.count` 由抽样条数改为真章数，预览不再截断完整目录
+- `probeContentLoose`：按「≥5 个 `<br>` 且文本 ≥200 字的最小容器」找正文，选择器回抽验证不通过则作废
+
+---
+
+### 四、验证
+
+`scripts/verify-1.17.3.js` **61 项**全 PASS；冒烟 **195 条**全 PASS（基线 192 + 新增 3 条）；真实站点 `piaotia.com` 端到端实测通过。
+
+---
+
 ## v1.17.2 — 2026-12-15
 
 第二十四个公开版本，**修订号递增**，无破坏性变更。修四处日常会碰到的问题，并调整两处菜单结构。
