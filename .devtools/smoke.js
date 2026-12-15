@@ -2776,6 +2776,59 @@ async function run(win) {
     !jg117.error && jg117.hasPushSrc && jg117.hasPushBak && jg117.hasAuto,
     jg117.error || `src=${jg117.hasPushSrc} bak=${jg117.hasPushBak} auto=${jg117.hasAuto}`);
 
+  /* ---------------- v1.17.1 书源抓取链路加固 ---------------- */
+  /*
+   * 需求里「快速排查并修复该书源」要落成可点的东西：
+   *   ① 每个书源行上有「诊断」按钮（三通道对比，结论直接给人话）；
+   *   ② 书源可以带 UA / webView 这类请求选项，且规则本体不被破坏；
+   *   ③ 诊断 IPC 在渲染层可达（preload 暴露了 webDiagnose）。
+   * 深链路（预热 / 重试 / 空壳 / 目录去噪）在 diag-srcfix-1171.js 里覆盖。
+   */
+  const fix117 = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    /*
+     * 前面的流程跑完可能把书源清空了，这里补一条只为验行内按钮，
+     * 跑完立刻还原，避免污染后续断言。
+     */
+    const backup = JSON.parse(JSON.stringify(window.S.state.index.sources || []));
+    window.S.state.index.sources = [{
+      id: 'smoke-diag-1171', name: '诊断测试源', url: 'http://127.0.0.1:9/',
+      enabled: true, group: '', addedAt: Date.now(),
+      search: { url: '/s?q={{key}}', list: '.item', name: 'a@text', link: 'a@href' },
+      toc: { list: '#list a', name: '@text', link: '@href' },
+      chapter: { content: '#content@html' },
+    }];
+    window.SRC.render(); await w(120);
+    window.App.goto('sources'); await w(200);
+    const row = document.querySelector('.src-row');
+    const out = {
+      hasDiagBtn: !!(row && row.querySelector('[data-diag]')),
+      diagLabel: row && row.querySelector('[data-diag]')
+        ? row.querySelector('[data-diag]').textContent.trim() : '',
+      hasProbeBtn: !!(row && row.querySelector('[data-probe]')),
+      i18nOk: (() => {
+        const keys = ['src.diag','src.diagTip','src.diagNeedWebView','src.diagHttpOk',
+          'src.diagAllFail','src.diagFail','src.diagCopied','src.diag.warmup',
+          'src.diag.ua_desktop','src.diag.ua_mobile','src.diag.webview'];
+        return keys.every(k => window.I18N.t(k) !== k);
+      })(),
+      hasIpc: typeof window.folio.webDiagnose === 'function',
+      hasRenderIpc: typeof window.folio.webRenderTest === 'function',
+      hasResetIpc: typeof window.folio.webResetWarmup === 'function',
+    };
+    window.S.state.index.sources = backup;
+    window.SRC.render();
+    return out;
+  })()`);
+  log('v1.17.1 source-fix: every source row offers a fetch diagnosis button',
+    !fix117.error && fix117.hasDiagBtn && !!fix117.diagLabel && fix117.hasProbeBtn,
+    fix117.error || `diag=${fix117.hasDiagBtn} label="${fix117.diagLabel}" probe=${fix117.hasProbeBtn}`);
+  log('v1.17.1 source-fix: diagnosis strings present in all locales',
+    !fix117.error && fix117.i18nOk, fix117.error || 'i18n=' + fix117.i18nOk);
+  log('v1.17.1 source-fix: diagnosis / render / warmup-reset bridges exposed',
+    !fix117.error && fix117.hasIpc && fix117.hasRenderIpc && fix117.hasResetIpc,
+    fix117.error || `diag=${fix117.hasIpc} render=${fix117.hasRenderIpc} reset=${fix117.hasResetIpc}`);
+
   /* ---- v1.15.0 新增截图：#6 空态瘦身 / #3 净化规则 / #4 一键制作书源 ---- */
   await shot('24-search-empty-slim', `(async () => {
     const w = (ms) => new Promise(r => setTimeout(r, ms));

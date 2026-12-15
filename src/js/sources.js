@@ -282,6 +282,7 @@
           <div class="switch ${s.enabled !== false ? 'on' : ''}" data-sw="1" title="${esc(t(s.enabled !== false ? 'src.enabled' : 'src.disabled'))}"></div>
           <button class="btn sm ghost" data-login="1" title="${esc(t('src.login'))}">${esc(t(authed ? 'src.logout' : 'src.login'))}</button>
           <button class="btn sm ghost" data-probe="1">${esc(t('src.probe'))}</button>
+          <button class="btn sm ghost" data-diag="1" title="${esc(t('src.diagTip'))}">${esc(t('src.diag'))}</button>
           <button class="icon-btn" data-del="1" title="${esc(t('src.delete'))}">${ICON.trash}</button>
         </div>`;
       }).join('');
@@ -605,6 +606,52 @@
           }
         }
         setTimeout(() => { probeBtn.textContent = t('src.probe'); }, 4000);
+        return;
+      }
+
+      /*
+       * v1.17.1（#2）：抓取诊断。
+       *
+       * 需求里的「快速排查并修复该书源」要做成一键：拿书源首页跑
+       * ① 会话预热 ② 桌面 UA ③ 手机 UA ④ WebView 渲染 四条通道，
+       * 每条都给出状态码 / 大小 / 是否空壳，最后直接告诉用户该改什么。
+       * 用户不必再去猜「到底是反爬还是规则写错」。
+       */
+      const diagBtn = e.target.closest('[data-diag]');
+      if (diagBtn) {
+        const home = String(s.url || '').replace(/\/+$/, '') + '/';
+        diagBtn.disabled = true;
+        diagBtn.innerHTML = `<span class="spinner"></span>`;
+        let r;
+        try {
+          r = await window.folio.webDiagnose(home, {});
+        } catch (err) {
+          r = { ok: false, error: err.message };
+        }
+        diagBtn.disabled = false;
+        diagBtn.textContent = t('src.diag');
+        const d = (r && r.data) || {};
+        if (!r || r.ok === false || !d.steps) {
+          UI.toast(t('src.diagFail') + ' · ' + ((r && r.error) || ''), 'err');
+          return;
+        }
+        const lines = d.steps.map((st) => {
+          const name = t('src.diag.' + String(st.step).replace(':', '_')) || st.step;
+          return `${st.ok ? '✓' : '✗'} ${name}：${st.detail}`;
+        });
+        if (d.advice) lines.push('', d.advice);
+        /* 结论直接给到用户，不让他去翻日志 */
+        UI.toast(d.recommend === 'webview'
+          ? t('src.diagNeedWebView')
+          : (d.recommend === 'http' ? t('src.diagHttpOk') : t('src.diagAllFail')),
+          d.recommend ? '' : 'err');
+        /* 详细四通道结果放进菜单，可读性比塞进 toast 好 */
+        UI.menuAt({ x: e.clientX, y: e.clientY }, lines.map((tx) => ({
+          label: tx, onClick: () => {
+            if (navigator.clipboard) navigator.clipboard.writeText(lines.join('\n')).catch(() => {});
+            UI.toast(t('src.diagCopied'));
+          },
+        })));
       }
     });
 

@@ -26,6 +26,8 @@ const webdav = require('./lib/webdav');
 const smtp = require('./lib/smtp');
 const platforms = require('./lib/platforms');
 const zlib = require('./lib/zlib');
+/* v1.17.1：请求策略（UA 预设 / 规则选项 / 重试退避 / 空壳判定 / 编码优先级） */
+const reqPolicy = require('./lib/req-policy');
 
 /*
  * v1.9.0（#15）：版本号以 package.json 为准。
@@ -208,14 +210,17 @@ async function fetchText(url, opts = {}) {
     });
     const buf = Buffer.from(await res.arrayBuffer());
     const ct = (res.headers.get('content-type') || '').toLowerCase();
-    // 编码优先级：调用方显式指定 > content-type 里的 charset > 嗅探
-    const charset = String(opts.charset || (ct.match(/charset=([\w-]+)/) || [])[1] || '').toLowerCase();
-    let body;
-    if (charset && !/^utf-?8$/.test(charset)) {
-      try { body = new TextDecoder(charset).decode(buf); } catch (_) { body = textlib.sniffDecode(buf).text; }
-    } else {
-      body = textlib.sniffDecode(buf).text;
-    }
+    /*
+     * v1.17.1：编码判定统一交给 req-policy.decodeBody。
+     * 老实现「声明非 utf-8 就直接按声明解」，两个坑：
+     *   1. 书源写 "charset":"gbk" 的极多，但真页面常含 GB18030 才有的
+     *      生僻字（镕、喆、堃），按 gbk 解会冒出一堆 U+FFFD；
+     *   2. 站点 content-type 常写 utf-8 而页面实际是 gbk，
+     *      相信声明反而更糟。
+     * decodeBody 内部：GBK→gb18030 升格、声明 utf-8 时严格校验后回落嗅探。
+     */
+    const declared = String(opts.charset || (ct.match(/charset=([\w-]+)/) || [])[1] || '');
+    const body = reqPolicy.decodeBody(declared, buf, textlib).text;
     return { status: res.status, body, headers: Object.fromEntries(res.headers.entries()) };
   } catch (e) {
     throw new Error(e.name === 'AbortError' ? '请求超时' : e.message);
@@ -224,6 +229,206 @@ async function fetchText(url, opts = {}) {
   }
 }
 engine.setNetFetcher(fetchText);
+
+/* ---------------- v1.17.1：WebView 渲染取页 ---------------- */
+/**
+ * 用隐藏 BrowserWindow 真渲染一次页面，返回 DOM 的 outerHTML。
+ *
+ * 为什么需要：部分站点（Cloudflare 五秒盾、纯 Vue/React 渲染的目录页）
+ * 纯 HTTP 请求只能拿到挑战脚本或空骨架，抽取规则再怎么调都是 0 节点。
+ * 书源在规则末尾写 `##{"webView":true}` 即可切到这条通道。
+ *
+ * 实现要点：
+ *  - 用独立 persist 分区（`webview-fetch`），不污染主窗口的登录态；
+ *  - 显示为 false，但也设了 offscreen，避免抢焦点；
+ *  - 共享 session，所以预热阶段的 cookie 在这里依然有效；
+ *  - 超时后强制 destroy，防止僵尸窗口堆积；
+ *  - 首屏 did-finish-load 之后再等 `wait` 毫秒，给异步目录/限流脚本留时间。
+ */
+let _renderWin = null;
+let _renderBusy = false;
+
+function renderPage(url, opts = {}) {
+  return new Promise((resolve, reject) => {
+    if (!app.isReady()) { reject(new Error('应用尚未就绪，无法渲染页面')); return; }
+    const timeout = Math.max(5000, Math.min(60000, Number(opts.timeout) || 30000));
+    const wait = Math.max(0, Math.min(15000, Number(opts.wait) || 0));
+
+    const win = new BrowserWindow({
+      show: false,
+      width: 1280,
+      height: 900,
+      webPreferences: {
+        offscreen: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        javascript: true,
+        images: false,
+        partition: 'persist:webview-fetch',
+        // 与主窗口区分开，反爬脚本据此识别「这是真浏览器」
+        backgroundThrottling: false,
+      },
+    });
+    _renderWin = win;
+    _renderBusy = true;
+
+    let settled = false;
+    const finish = (err, html) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      _renderBusy = false;
+      if (_renderWin === win) _renderWin = null;
+      try { if (!win.isDestroyed()) win.destroy(); } catch (_) { /* 已销毁 */ }
+      if (err) reject(err); else resolve(html);
+    };
+
+    const timer = setTimeout(() => {
+      finish(new Error(`WebView 渲染超时（${Math.round(timeout / 1000)}s）`));
+    }, timeout);
+
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (e, u) => {
+      /* 允许站内跳转（有些站会先跳一次规范化地址），拦外域弹窗 */
+      if (!/^https?:/i.test(u)) e.preventDefault();
+    });
+
+    win.webContents.on('did-finish-load', () => {
+      const grab = () => {
+        if (settled) return;
+        win.webContents.executeJavaScript('document.documentElement.outerHTML', true)
+          .then((html) => finish(null, String(html || '')))
+          .catch((e) => finish(new Error('读取渲染结果失败：' + (e && e.message))));
+      };
+      /* 给异步脚本（目录懒加载、五秒盾）一点时间 */
+      if (wait > 0) setTimeout(grab, wait);
+      else setTimeout(grab, 600);
+    });
+
+    win.webContents.on('did-fail-load', (_e, code, desc, failedUrl, isMainFrame) => {
+      /* -3 是主动中断（比如重定向），不算失败 */
+      if (code === -3 || isMainFrame === false) return;
+      finish(new Error(`WebView 加载失败（${code} ${desc}）：${failedUrl || url}`));
+    });
+
+    win.webContents.on('render-process-gone', () => {
+      finish(new Error('WebView 渲染进程异常退出，站点可能有强反爬脚本'));
+    });
+
+    const extra = opts.headers || {};
+    /* 自定义 UA 必须走 webPreferences 之前的 setUserAgent，这里用 loadURL 的 headers 只能带 Referer 等 */
+    const ua = (() => {
+      for (const k of Object.keys(extra)) {
+        if (/^user-?agent$/i.test(k)) return extra[k];
+      }
+      return '';
+    })();
+    if (ua) win.webContents.setUserAgent(ua);
+    win.loadURL(url, { httpReferrer: extra.Referer || extra.referer || undefined })
+      .catch((e) => finish(new Error('WebView 打开失败：' + (e && e.message))));
+  });
+}
+engine.setRenderer(renderPage);
+
+/* ---------------- v1.17.1：抓取诊断 ---------------- */
+/**
+ * 逐个通道试抓一个地址，把每一步的结论原样返回给界面。
+ *
+ * 对应需求里的「快速排查并修复该书源」：用户拿到的不是一句「失败」，
+ * 而是「HTTP 能通但返回挑战页 → 建议开 webView」这种可执行的结论。
+ */
+async function diagnoseFetch(url, opts = {}) {
+  const steps = [];
+  const origin = (() => { try { return new URL(url).origin; } catch (_) { return ''; } })();
+  let cookie = '';
+
+  /* 步骤 1：会话预热 */
+  if (origin) {
+    try {
+      const res = await net.fetch(origin + '/', {
+        headers: reqPolicy.buildHeaders({}, origin),
+        redirect: 'follow',
+      });
+      const sc = res.headers.get('set-cookie') || '';
+      cookie = sc ? sc.split(';')[0] : '';
+      steps.push({
+        step: 'warmup', ok: true,
+        detail: `首页 HTTP ${res.status}` + (cookie ? '，已取得会话 Cookie' : '，站点未下发 Cookie'),
+      });
+    } catch (e) {
+      steps.push({ step: 'warmup', ok: false, detail: '首页访问失败：' + e.message });
+    }
+  }
+
+  /* 步骤 2：默认 UA 抓页 */
+  const uaList = [
+    ['desktop', reqPolicy.UA_PRESETS.desktop],
+    ['mobile', reqPolicy.UA_PRESETS.mobile],
+  ];
+  let lastBody = '';
+  for (const [label, ua] of uaList) {
+    try {
+      const headers = { 'User-Agent': ua, 'Accept-Language': 'zh-CN,zh;q=0.9' };
+      if (cookie) headers.Cookie = cookie;
+      if (origin) headers.Referer = origin + '/';
+      const res = await net.fetch(url, { headers, redirect: 'follow' });
+      const buf = Buffer.from(await res.arrayBuffer());
+      const body = reqPolicy.decodeBody('', buf, textlib).text;
+      lastBody = body;
+      /*
+       * 诊断只看「反爬特征」不看长度（minLen: 0）。
+       * 诊断打的是书源首页，很多站的首页就是几十字节的跳转页或框架页，
+       * 按长度判会把「能通」说成「失败」，结论就直接误导用户去见 webView。
+       */
+      const shell = reqPolicy.isShellPage(body, { minLen: 0 });
+      const meta = reqPolicy.pickMeta(body);
+      steps.push({
+        step: 'ua:' + label, ok: res.status < 400 && !shell.shell,
+        charset: reqPolicy.decodeBody('', buf, textlib).encoding,
+        size: body.length,
+        detail: `HTTP ${res.status}，${body.length} 字符` +
+          (shell.shell ? `，${shell.reason}` : '，页面正常') +
+          (meta.name ? `，meta 书名「${meta.name}」` : ''),
+      });
+    } catch (e) {
+      steps.push({ step: 'ua:' + label, ok: false, detail: e.message });
+    }
+  }
+
+  /* 步骤 3：WebView 渲染 */
+  try {
+    const html = await renderPage(url, {
+      headers: { 'User-Agent': reqPolicy.UA_PRESETS.desktop, Referer: origin ? origin + '/' : '' },
+      timeout: Number(opts.timeout) || 30000,
+      wait: Number(opts.wait) || 1200,
+    });
+    const shell = reqPolicy.isShellPage(html, { minLen: 0 });
+    const meta = reqPolicy.pickMeta(html);
+    steps.push({
+      step: 'webview', ok: !shell.shell,
+      size: html.length,
+      detail: `${html.length} 字符` + (shell.shell ? `，${shell.reason}` : '，渲染成功') +
+        (meta.name ? `，meta 书名「${meta.name}」` : ''),
+    });
+  } catch (e) {
+    steps.push({ step: 'webview', ok: false, detail: e.message });
+  }
+
+  const best = steps.find((s) => s.ok && s.step.startsWith('ua:')) ? 'http'
+    : (steps.find((s) => s.step === 'webview' && s.ok) ? 'webview' : '');
+  return {
+    steps,
+    recommend: best,
+    advice: best === 'webview'
+      ? '纯 HTTP 抓不到内容，但浏览器渲染成功：请在书源的目录/搜索规则末尾加 ##{"webView":true}'
+      : (best === 'http' ? '' : '三条通道都失败：可能是站点已下线、需要登录，或本机网络无法访问该站点'),
+    sample: lastBody.slice(0, 400),
+  };
+}
+/* 诊断脚本入口（.devtools 用；渲染进程走 web:diagnose IPC） */
+global.__diagnose = diagnoseFetch;
+global.__renderPage = renderPage;
 /*
  * v1.15.0（#3）：把 Buffer 解成字符串，兼带 BOM 与 GBK 兜底。
  * 书源导入里原本内联了这段逻辑；净化规则文件要复用它，
@@ -1751,6 +1956,28 @@ ${navItems}
       dir: jg.dir || '/Volumen',
     };
   });
+
+  /* ================= v1.17.1 书源抓取诊断 ================= */
+  /**
+   * 把「排查反爬与网络环境」这件事做成一键：依次试
+   *   ① 会话预热（首页是否下发 Cookie）
+   *   ② 桌面 UA 抓页
+   *   ③ 手机 UA 抓页
+   *   ④ WebView 渲染
+   * 每条都带回状态码 / 字节数 / 是否空壳 / 抽到的 og meta，
+   * 最后给出「该开 webView 还是该换 UA」的结论。
+   */
+  handle('web:diagnose', (url, opts) => diagnoseFetch(String(url || ''), opts || {}));
+  handle('web:renderTest', async (url, opts) => {
+    const o = opts || {};
+    const html = await renderPage(String(url || ''), {
+      headers: { 'User-Agent': reqPolicy.pickUA(o.ua), Referer: o.referer || undefined },
+      timeout: o.timeout, wait: o.wait,
+    });
+    return { size: html.length, length: html.length, sample: html.slice(0, 600), html };
+  });
+  /* 手改书源规则后清一次预热缓存，让下一次抓取重新建会话 */
+  handle('web:resetWarmup', () => { engine.resetWarmup(); return true; });
 
   /* ================= v1.4.0 在线下载：写入指定目录 ================= */
   handle('net:saveToDir', async (payload) => {

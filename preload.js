@@ -97,6 +97,10 @@ contextBridge.exposeInMainWorld('folio', {
   /* v1.17.0（#4）：网页搜书 —— 抓页面 + 本机识别 */
   webFetch: (url, opts) => invoke('web:fetch', url, opts),
   webMakeSource: (payload) => invoke('web:makeSource', payload),
+  /* v1.17.1：书源抓取诊断（会话预热 / UA 轮换 / WebView 渲染三通道对比） */
+  webDiagnose: (url, opts) => invoke('web:diagnose', url, opts),
+  webRenderTest: (url, opts) => invoke('web:renderTest', url, opts),
+  webResetWarmup: () => invoke('web:resetWarmup'),
 
   // 壁纸
   importWallpaper: (p) => invoke('wallpaper:import', p),  readWallpaper: (p) => invoke('wallpaper:read', p),
