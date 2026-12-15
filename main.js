@@ -972,11 +972,26 @@ function registerIpc() {
   handle('book:chapters', (bookId) => {
     const t = store.loadBookText(bookId);
     if (!t) return { chapters: [] };
-    return { chapters: t.chapters.map((c, i) => ({ index: i, title: c.title, length: c.text.length })) };
+    /*
+     * v1.17.2（#1）：目录顺序修正在**出口**做，不在导入时改文件。
+     *
+     * 原因：同一个拷贝可能被别的端用旧版本读过，落盘改顺序会让
+     * 「lastChapter 是按下标存的」这件事彻底失去参照。留原文件不动、
+     * 出口按需修正，随时可以回退，也不会因为一次判断失误毁掉正文文件。
+     */
+    const ordered = store.loadBookTextOrdered(bookId);
+    const list = ordered.chapters || [];
+    return {
+      chapters: list.map((c, i) => ({ index: i, title: c.title, length: (c.text || '').length })),
+      /* 重排信息带给渲染层：目录面板可以据此提示「已修正预览块错序」 */
+      reordered: !!ordered.reordered,
+      orderReason: ordered.orderReason || '',
+    };
   });
   handle('book:chapter', (bookId, index) => {
-    const t = store.loadBookText(bookId);
-    if (!t || !t.chapters[index]) return null;
+    /* 取值必须走同一个排序出口，否则目录显示的顺序与正文对不上 */
+    const t = store.loadBookTextOrdered(bookId);
+    if (!t || !t.chapters || !t.chapters[index]) return null;
     return {
       title: t.chapters[index].title,
       text: withClean(t.chapters[index].text),
@@ -984,10 +999,11 @@ function registerIpc() {
     };
   });
   handle('book:chaptersText', (bookId) => {
-    const t = store.loadBookText(bookId);
+    /* 导出 / 备份拿到的顺序也要与阅读器一致 */
+    const t = store.loadBookTextOrdered(bookId);
     if (!t) return [];
     /* v1.15.0（#3）：导出 / 备份拿到的应该是净化后的正文，与阅读界面一致 */
-    return t.chapters.map((c) => ({ title: c.title, text: withClean(c.text) }));
+    return (t.chapters || []).map((c) => ({ title: c.title, text: withClean(c.text) }));
   });
   handle('book:deleteText', (bookId) => {
     store.deleteBookText(bookId);

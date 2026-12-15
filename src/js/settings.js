@@ -14,8 +14,8 @@
   const SET_CATS = {
     general: ['general'],
     appearance: ['appearance', 'reading', 'wallpaper'],
-    storage: ['storage', 'download'],
-    backup: ['backup', 'webdav'],
+    /* v1.17.2（#4）：备份管理并入「存储与缓存」，不再单独占一个一级分类 */
+    storage: ['storage', 'download', 'backup'],
     platform: ['platform'],
     about: ['about'],
   };
@@ -967,6 +967,26 @@
     });
 
     /* ---------- v1.4.0 WebDAV ---------- */
+    /*
+     * v1.17.2（#4）：WebDAV 已从设置页搬到「功能管理 → WebDAV 管理」二级菜单。
+     * 控件 id 全部保留，这段绑定照旧可用；只补上新增的服务预设按钮。
+     */
+    $$('#wdPresets [data-wd]').forEach((b) => b.addEventListener('click', () => {
+      const P = {
+        jianguo: { url: 'https://dav.jianguoyun.com/dav', dir: '/Volumen' },
+        nextcloud: { url: '', dir: '/Volumen' },
+        synology: { url: '', dir: '/Volumen' },
+      }[b.dataset.wd];
+      if (!P) return;
+      /* Nextcloud / 群晖 的地址因部署而异，只能给个形状提示，不硬塞错地址 */
+      $('#wdUrl').value = P.url;
+      $('#wdUrl').placeholder = b.dataset.wd === 'nextcloud'
+        ? 'https://example.com/remote.php/dav/files/<用户名>'
+        : (b.dataset.wd === 'synology' ? 'https://nas:5006/folio' : 'https://dav.jianguoyun.com/dav');
+      $('#wdDir').value = P.dir;
+      if (P.url) $('#wdUrl').focus(); else $('#wdUrl').focus();
+      wdState(t(P.url ? 'set.webdavConfigured' : 'set.webdavNotConfigured'));
+    }));
     ['#wdUrl', '#wdUser', '#wdPass', '#wdDir'].forEach((sel) => {
       $(sel).addEventListener('change', () => {
         const c = wdReadForm();
@@ -1022,6 +1042,7 @@
   };
 
   SET.refreshStorage = refreshStorage;
+  SET.refreshWebdav = refreshWebdav;   /* v1.17.2（#4）：功能管理里的 WebDAV 二级页进入时回填 */
   SET.refreshAbout = refreshAbout;
   SET.refreshWallpaperUI = refreshWallpaperUI;
   /* v1.14.0：截图与调试用 —— 让外部能直接刷新缓存网格 */

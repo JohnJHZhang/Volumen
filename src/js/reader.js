@@ -276,6 +276,139 @@
     if (cur) cur.scrollIntoView({ block: 'nearest' });
   }
 
+  /* ======================================================================
+     v1.17.2（#3）：书签
+     原缺陷：阅读器里只有「选中文字」这一件事被处理（还得靠 enableCaret），
+     但**没有任何地方把选区写成书签** —— 功能管理里的书签面板因此永远是空的，
+     用户选中文字后也看不到任何可点的操作入口。这里补上完整链路：
+       选中 → 浮出操作条 → 加书签（写入 book.bookmarks）→ 面板可查/可导出
+     ====================================================================== */
+
+  let selBarHideTimer = null;
+
+  function currentSelText() {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return '';
+    // 只认正文里的选区，避免把标题栏/目录里的文字也当成书签内容
+    const text = String(sel).trim();
+    if (!text) return '';
+    const node = sel.getRangeAt(0).commonAncestorContainer;
+    const host = node.nodeType === 1 ? node : node.parentElement;
+    if (!host || !host.closest('#rdText, #rdChTitle')) return '';
+    return text.slice(0, 600);
+  }
+
+  function hideSelBar() {
+    const bar = $('#rdSelBar');
+    if (!bar) return;
+    bar.classList.remove('on');
+    bar.setAttribute('aria-hidden', 'true');
+  }
+
+  RD.hideSelBar = hideSelBar;
+
+  function showSelBar() {
+    const bar = $('#rdSelBar');
+    if (!bar) return;
+    const text = currentSelText();
+    if (!text) { hideSelBar(); return; }
+    const sel = window.getSelection();
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) { hideSelBar(); return; }
+
+    bar.classList.add('on');
+    bar.setAttribute('aria-hidden', 'false');
+    /* 先显示再量尺寸，否则 offsetWidth 还是 0，左侧会被弹出屏幕 */
+    const bw = bar.offsetWidth || 168;
+    const bh = bar.offsetHeight || 34;
+    const gap = 8;
+    let left = rect.left + rect.width / 2 - bw / 2;
+    let top = rect.top - bh - gap;
+    // 上方空间不够就翻到选区下面
+    if (top < 8) top = rect.bottom + gap;
+    left = Math.max(8, Math.min(window.innerWidth - bw - 8, left));
+    top = Math.max(8, Math.min(window.innerHeight - bh - 8, top));
+    bar.style.left = left + 'px';
+    bar.style.top = top + 'px';
+  }
+
+  /**
+   * 把一段选区写成书签。存进 book.bookmarks，字段与 tools.js 的
+   * allBookmarks() 读取格式严格对齐（chapter / chapterTitle / text / at）。
+   */
+  function addBookmark(text) {
+    const b = S.state.activeBook;
+    if (!b) return false;
+    const body = String(text || '').trim();
+    if (!body) { UI.toast(t('reader.selEmpty'), 'err'); return false; }
+
+    const idx = S.state.chapterIndex || 0;
+    const ch = (S.state.chapters && S.state.chapters[idx]) || {};
+    const live = S.findBook(b.id) || b;
+    if (!Array.isArray(live.bookmarks)) live.bookmarks = [];
+
+    /* 同一章同一段文字重复加没有意义，直接提示并跳过 */
+    const dup = live.bookmarks.some((m) => m && m.chapter === idx && String(m.text || '') === body);
+    if (dup) { UI.toast(t('reader.bookmarkExists'), 'err'); return false; }
+
+    live.bookmarks.unshift({
+      chapter: idx,
+      chapterTitle: ch.title || $('#rdChTitle').textContent || '',
+      text: body.slice(0, 600),
+      at: Date.now(),
+    });
+    S.upsertBook(live);
+    /* 书签面板的计数徽标要跟着动；面板没渲染时这步是空操作 */
+    if (window.TOOLS && TOOLS.allBookmarks) {
+      const chip = $('#hubBookmarkCount');
+      if (chip) chip.textContent = String(TOOLS.allBookmarks().length);
+    }
+    UI.toast(t('reader.bookmarkAdded'));
+    return true;
+  }
+
+  RD.addBookmark = addBookmark;
+
+  /**
+   * 顶栏书签按钮：有选区就存选区；没有选区就存「当前章节开头」，
+   * 这样用户想标记「读到这章」时不必先去拖一段文字。
+   */
+  RD.bookmarkCurrent = function () {
+    const text = currentSelText();
+    if (text) return addBookmark(text);
+    const b = S.state.activeBook;
+    if (!b) return false;
+    const idx = S.state.chapterIndex || 0;
+    const ch = (S.state.chapters && S.state.chapters[idx]) || {};
+    const body = String($('#rdText').textContent || '').trim();
+    /* 没选区时用本章开头一小段当摘要，比空书签有用 */
+    return addBookmark(body ? body.slice(0, 120) : (ch.title || t('reader.chapterN', { n: idx + 1 })));
+  };
+
+  function copySelText(text) {
+    const body = String(text || currentSelText()).trim();
+    if (!body) return;
+    const done = () => UI.toast(t('reader.copied'));
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(body).then(done, () => fallbackCopy(body, done));
+    } else {
+      fallbackCopy(body, done);
+    }
+  }
+
+  function fallbackCopy(text, done) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      done();
+    } catch (_) { /* 复制失败就别再打扰用户 */ }
+  }
+
   RD.goChapter = async function (index, scroll) {
     const b = S.state.activeBook;
     if (!b) return;
@@ -314,6 +447,48 @@
     });
     $('#rdPrev').addEventListener('click', () => RD.goChapter(S.state.chapterIndex - 1, true));
     $('#rdNext').addEventListener('click', () => RD.goChapter(S.state.chapterIndex + 1, true));
+    $('#rdBmBtn').addEventListener('click', () => RD.bookmarkCurrent());
+
+    /* ---- v1.17.2（#3）：选区浮条 ---- */
+    const selBar = $('#rdSelBar');
+    if (selBar) {
+      /* 用 mouseup/keyup 而不是 selectionchange：selectionchange 在拖选过程中
+         每移动一像素都触发，浮条会跟着抖；松手再判定才稳。 */
+      const onSelEnd = () => {
+        clearTimeout(selBarHideTimer);
+        /* 等一帧，让浏览器把选区状态落定 */
+        requestAnimationFrame(() => showSelBar());
+      };
+      $('#rdScroll').addEventListener('mouseup', onSelEnd);
+      document.addEventListener('keyup', (e) => {
+        if (!$('#reader').classList.contains('on')) return;
+        if (e.shiftKey || e.key === 'Shift') onSelEnd();
+      });
+      /* 点空白处/滚走就收起，不要一直悬在页面上 */
+      $('#rdScroll').addEventListener('mousedown', (e) => {
+        if (!e.target.closest('#rdSelBar')) hideSelBar();
+      });
+      $('#rdScroll').addEventListener('scroll', hideSelBar, { passive: true });
+      window.addEventListener('resize', hideSelBar);
+
+      $('#rdSelBm').addEventListener('mousedown', (e) => {
+        /* 必须挡掉：按下就把选区清了，按钮的 click 里就读不到文字 */
+        e.preventDefault(); e.stopPropagation();
+      });
+      $('#rdSelBm').addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const text = currentSelText();
+        if (addBookmark(text)) hideSelBar();
+      });
+      $('#rdSelCopy').addEventListener('mousedown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+      });
+      $('#rdSelCopy').addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        copySelText(currentSelText());
+        hideSelBar();
+      });
+    }
     $('#rdFull').addEventListener('click', async () => {
       const r = await window.folio.isFullScreen();
       const cur = r && r.ok ? r.data : false;

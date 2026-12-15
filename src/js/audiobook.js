@@ -34,7 +34,7 @@
     el.meta = q('abMeta');
     el.status = q('abStatus');
     el.listBtn = q('abListBtn');
-    el.art = q('abArt');
+    el.bookTitle = q('abBookTitle');   /* v1.17.2（#2）：书名移到舞台顶部大号显示 */
     el.trackName = q('abTrackName');
     el.cur = q('abCur');
     el.dur = q('abDur');
@@ -1038,16 +1038,11 @@
 
     el.root.classList.add('on');
     el.root.setAttribute('aria-hidden', 'false');
-    el.title.textContent = book.title || t('type.audiobook');
+    /* v1.17.2（#2）：书名只在上方显示，封面图已取消 */
+    const bookName = book.title || t('type.audiobook');
+    el.title.textContent = bookName;
+    if (el.bookTitle) el.bookTitle.textContent = bookName;
     el.meta.textContent = [book.author, t('ab.trackCount', { n: tracks.length })].filter(Boolean).join(' · ');
-
-    // 封面
-    if (el.art) {
-      const cover = book.cover ? 'folio-file:///' + encodeURI(String(book.cover).replace(/\\/g, '/')) : '';
-      el.art.innerHTML = cover
-        ? `<img src="${U.esc(cover)}" alt="">`
-        : U.genCoverHTML(book, 'ab');
-    }
 
     renderTracks();
     applyPrefs();

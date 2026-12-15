@@ -20,16 +20,17 @@
    * 各面板的标题 / 描述统一由二级页头（#srcSubTitle / #srcSubDesc）渲染，
    * 面板内部不再重复写一遍，避免「顶栏标题 + 页头标题 + 卡片标题」三重重复。
    */
-  const PANELS = ['zlib', 'platform', 'new', 'export', 'bookmark', 'convert', 'cleanup', 'maker', 'jianguo'];
+  const PANELS = ['zlib', 'platform', 'new', 'export', 'bookmark', 'convert', 'cleanup', 'maker', 'jianguo', 'webdav'];
   const CARD_OF = {
     zlib: 'hubZlib', platform: 'hubPlatform', new: 'hubNew',
     export: 'hubExportSources', bookmark: 'hubBookmarks', convert: 'hubConvert',
-    cleanup: 'hubCleanup', maker: 'hubMaker', jianguo: 'hubJianguo',
+    cleanup: 'hubCleanup', maker: 'hubMaker', jianguo: 'hubJianguo', webdav: 'hubWebdav',
   };
   const PANEL_SEL = {
     zlib: '#srcPanelZlib', platform: '#srcPanelImport', new: '#srcPanelNew',
     export: '#srcPanelExport', bookmark: '#srcPanelBookmark', convert: '#srcPanelConvert',
     cleanup: '#srcPanelCleanup', maker: '#srcPanelMaker', jianguo: '#srcPanelJianguo',
+    webdav: '#srcPanelWebdav',
   };
   /** 每个模块在二级页上要显示的标题与描述（用 i18n key） */
   const META = {
@@ -42,6 +43,7 @@
     cleanup: { title: 'src.cleanup.title', desc: 'src.cleanup.desc', meta: 'src.cleanup.meta' },
     maker: { title: 'src.maker.title', desc: 'src.maker.desc', meta: 'src.maker.meta' },
     jianguo: { title: 'src.jg.title', desc: 'src.jg.desc' },
+    webdav: { title: 'set.webdav', desc: 'set.webdavDesc' },
   };
 
   function panelEl(name) {
@@ -101,6 +103,8 @@
     if (sub === 'cleanup') renderCleanup();
     if (sub === 'maker') renderMaker();
     if (sub === 'jianguo') renderJianguo();
+    /* v1.17.2（#4）：WebDAV 面板从设置页搬过来，进入时回填已保存的配置 */
+    if (sub === 'webdav' && window.SETTINGS && SETTINGS.refreshWebdav) SETTINGS.refreshWebdav();
     /* v1.9.0（#6）：导入面板进入时清空上次的残留子面板 */
     if (sub === 'new') {
       ['#srcPanelPreview', '#srcPanelUrl', '#srcPanelPaste'].forEach((s) => {
@@ -694,14 +698,15 @@
     return c;
   }
 
-  /** 整库卡片右上角的 chip：未配置 / 已配置 / 上次同步时间 */
+  /** 一级卡片右上角的 chip：v1.17.2（#4）改为反映 WebDAV 配置状态 */
   function syncJgChip() {
-    const chip = $('#hubJgState');
+    const chip = $('#hubWdState');
     if (!chip) return;
-    const c = jgCfg();
-    if (!c.user || !c.pass) { chip.textContent = t('src.jg.chipOff'); return; }
-    chip.textContent = c.auto ? t('src.jg.chipAuto') : t('src.jg.chipOn');
+    const c = (S.state.settings.webdav) || {};
+    if (!c.url || !c.user) { chip.textContent = t('set.webdavNotConfigured'); return; }
+    chip.textContent = c.auto ? t('set.webdavAuto') : t('set.webdavConfigured');
   }
+  TOOLS.syncWdChip = syncJgChip;
 
   function renderJianguo() {
     const c = jgCfg();
@@ -913,8 +918,8 @@
     /* v1.15.0（#3/#4）：两个新二级模块 */
     $('#hubCleanup') && $('#hubCleanup').addEventListener('click', () => showPanel('cleanup'));
     $('#hubMaker') && $('#hubMaker').addEventListener('click', () => showPanel('maker'));
-    /* v1.17.0（#4b）：坚果云云同步 */
-    $('#hubJianguo') && $('#hubJianguo').addEventListener('click', () => showPanel('jianguo'));
+    /* v1.17.2（#4）：WebDAV 管理取代坚果云云同步卡片，面板内仍保留坚果云预设 */
+    $('#hubWebdav') && $('#hubWebdav').addEventListener('click', () => showPanel('webdav'));
 
     /* ---- 坚果云云同步 ---- */
     $('#jgSave') && $('#jgSave').addEventListener('click', () => {

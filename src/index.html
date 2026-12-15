@@ -101,7 +101,7 @@
           <div class="au-line">
             <span class="au-copy">©</span><span class="au-id">JohnJHZhang</span>
             <!-- v1.14.0（#2）：有新版时这里变成可点的更新徽标 -->
-            <button class="au-ver" id="appVersion" title="">v1.17.1</button>
+            <button class="au-ver" id="appVersion" title="">v1.17.2</button>
           </div>
           <a class="au-link" id="auGithub" href="https://github.com/JohnJHZhang/Volumen" title="github.com/JohnJHZhang/Volumen">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
@@ -413,17 +413,18 @@
                   <div class="hc-side"><span class="chip" id="hubBookmarkCount">0</span></div>
                 </div>
                 <!--
-                  v1.17.0（#4b）：坚果云云同步。
-                  参考 MoRead 的「坚果云云同步」，但按用户要求单独在功能管理里
-                  做成一个二级菜单，不和设置页那套通用 WebDAV 混在一起。
+                  v1.17.2（#4）：这里原来放的是「坚果云云同步」，现按用户要求
+                  换成通用的「WebDAV 管理」—— 从设置页整块搬过来，仍是二级菜单。
+                  坚果云的接入方式没有消失：它本身就是标准 WebDAV 服务，
+                  面板里的预设按钮会一键把地址填成 dav.jianguoyun.com。
                 -->
-                <div class="hub-card" id="hubJianguo">
+                <div class="hub-card" id="hubWebdav">
                   <div class="hc-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17.5a4.2 4.2 0 0 1-.4-8.4 5.4 5.4 0 0 1 10.3-1.3A3.9 3.9 0 0 1 17.6 17.5z"/><path d="M12 11v6"/><path d="M9.6 13.4L12 11l2.4 2.4"/></svg></div>
                   <div class="hc-main">
-                    <div class="hc-t" data-i18n="src.jg.title">坚果云云同步</div>
-                    <div class="hc-d" data-i18n="src.jg.desc">书源与整库备份上传下载，支持退出时自动同步</div>
+                    <div class="hc-t" data-i18n="set.webdav">WebDAV 管理</div>
+                    <div class="hc-d" data-i18n="set.webdavDesc">坚果云 / Nextcloud / 群晖等，整库备份上传下载</div>
                   </div>
-                  <div class="hc-side"><span class="chip" id="hubJgState"></span></div>
+                  <div class="hc-side"><span class="chip" id="hubWdState"></span></div>
                 </div>
               </div>
             </div>
@@ -754,6 +755,66 @@
                 <div class="jg-remote" id="jgRemote"></div>
               </div>
 
+              <!--
+                ============ v1.17.2（#4）WebDAV 管理 ============
+                从设置页整块搬到功能管理，取代原来的「坚果云云同步」卡片。
+                坚果云仍是第一预设 —— 它就是标准 WebDAV，地址 dav.jianguoyun.com/dav。
+                控件 id 沿用设置页那套（wdUrl / wdUser / wdPass / wdDir / wdAuto ...），
+                settings.js 里的绑定逻辑不用改，搬过来即可直接用。
+              -->
+              <div class="src-panel" id="srcPanelWebdav">
+                <div class="jg-lead" data-i18n="set.webdavLead">
+                  支持坚果云、Nextcloud、群晖等兼容 WebDAV 的服务。上传前会先做一次完整本地备份，再推送到远端目录。
+                </div>
+
+                <div class="wd-presets" id="wdPresets">
+                  <button class="btn ghost sm" data-wd="jianguo" data-i18n="set.wdPresetJianguo">坚果云</button>
+                  <button class="btn ghost sm" data-wd="nextcloud" data-i18n="set.wdPresetNextcloud">Nextcloud</button>
+                  <button class="btn ghost sm" data-wd="synology" data-i18n="set.wdPresetSynology">群晖</button>
+                </div>
+
+                <div class="jg-form">
+                  <label class="sf-item">
+                    <span class="sf-lbl" data-i18n="set.webdavUrl">服务器地址</span>
+                    <input class="text" id="wdUrl" type="text" placeholder="https://dav.jianguoyun.com/dav">
+                    <span class="sf-hint" data-i18n="set.webdavUrlDesc">支持坚果云、Nextcloud、群晖等兼容 WebDAV 的服务</span>
+                  </label>
+                  <label class="sf-item">
+                    <span class="sf-lbl" data-i18n="set.webdavUser">账号</span>
+                    <input class="text" id="wdUser" type="text" data-i18n-ph="set.webdavUserHint" placeholder="邮箱或用户名" autocomplete="off">
+                  </label>
+                  <label class="sf-item">
+                    <span class="sf-lbl" data-i18n="set.webdavPass">密码 / 应用密码</span>
+                    <input class="text" id="wdPass" type="password" data-i18n-ph="set.webdavPassHint" placeholder="建议使用应用专用密码" autocomplete="off">
+                  </label>
+                  <label class="sf-item">
+                    <span class="sf-lbl" data-i18n="set.webdavDir">远端目录</span>
+                    <input class="text" id="wdDir" type="text" placeholder="/Folio">
+                  </label>
+                </div>
+
+                <div class="sub-actions">
+                  <button class="btn primary sm" id="wdTest" data-i18n="set.webdavTest">测试连接</button>
+                  <button class="btn ghost sm" id="wdRefresh" data-i18n="set.webdavList">刷新远端</button>
+                  <button class="btn sm" id="wdUpload" data-i18n="set.webdavUpload">立即上传</button>
+                  <span class="jg-state" id="wdState">—</span>
+                  <div class="tb-spacer"></div>
+                  <div class="switch-wrap">
+                    <div class="switch" id="wdAuto"></div>
+                    <span class="sw-lbl" data-i18n="set.webdavAuto">自动同步</span>
+                  </div>
+                </div>
+
+                <div class="jg-remote-head">
+                  <span class="jg-remote-t" data-i18n="set.webdavRemote">云端文件</span>
+                  <div class="tb-spacer"></div>
+                </div>
+                <div class="bak-list" id="wdList"></div>
+                <div class="set-row" style="border:none">
+                  <div class="lab"><div class="d" data-i18n="set.webdavTip">上传会先做一次完整本地备份，再推送到远端目录。</div></div>
+                </div>
+              </div>
+
               <!-- ============ v1.15.0 一键制作书源 ============ -->
               <div class="src-panel" id="srcPanelMaker">
                 <div class="mk-lead" data-i18n="src.maker.lead">
@@ -940,7 +1001,6 @@
                 <button class="sn-item on" data-set="general" data-i18n="set.cat.general">通用</button>
                 <button class="sn-item" data-set="appearance" data-i18n="set.cat.appearance">外观与阅读</button>
                 <button class="sn-item" data-set="storage" data-i18n="set.cat.storage">存储与缓存</button>
-                <button class="sn-item" data-set="backup" data-i18n="set.cat.backup">备份与同步</button>
                 <button class="sn-item" data-set="platform" data-i18n="set.cat.platform">平台与推送</button>
                 <button class="sn-item" data-set="about" data-i18n="set.cat.about">关于</button>
               </nav>
@@ -1254,58 +1314,7 @@
               </div>
             </div>
 
-            <!-- WebDAV 管理 -->
-            <div class="set-group" data-set="webdav">
-              <h3 data-i18n="set.webdav">WebDAV 管理</h3>
-              <div class="set-card">
-                <div class="set-row">
-                  <div class="lab">
-                    <div class="t" data-i18n="set.webdavUrl">服务器地址</div>
-                    <div class="d" data-i18n="set.webdavUrlDesc">支持坚果云、Nextcloud、群晖等兼容 WebDAV 的服务</div>
-                  </div>
-                  <div class="ctl" style="flex:1 1 300px;max-width:340px">
-                    <input class="text" id="wdUrl" type="text" placeholder="https://dav.jianguoyun.com/dav">
-                  </div>
-                </div>
-                <div class="set-row">
-                  <div class="lab"><div class="t" data-i18n="set.webdavUser">账号</div></div>
-                  <div class="ctl" style="flex:1 1 300px;max-width:340px">
-                    <input class="text" id="wdUser" type="text" data-i18n-ph="set.webdavUserHint" placeholder="邮箱或用户名" autocomplete="off">
-                  </div>
-                </div>
-                <div class="set-row">
-                  <div class="lab"><div class="t" data-i18n="set.webdavPass">密码 / 应用密码</div></div>
-                  <div class="ctl" style="flex:1 1 300px;max-width:340px">
-                    <input class="text" id="wdPass" type="password" data-i18n-ph="set.webdavPassHint" placeholder="建议使用应用专用密码" autocomplete="off">
-                  </div>
-                </div>
-                <div class="set-row">
-                  <div class="lab"><div class="t" data-i18n="set.webdavDir">远端目录</div></div>
-                  <div class="ctl" style="flex:1 1 300px;max-width:340px">
-                    <input class="text" id="wdDir" type="text" placeholder="/Folio">
-                  </div>
-                </div>
-                <div class="set-row">
-                  <div class="lab">
-                    <div class="t" data-i18n="set.webdavAuto">自动同步</div>
-                    <div class="d" data-i18n="set.webdavAutoDesc">每次退出前自动上传一次备份</div>
-                  </div>
-                  <div class="ctl"><div class="switch" id="wdAuto"></div></div>
-                </div>
-                <div class="set-row">
-                  <div class="lab"><div class="d" id="wdState">—</div></div>
-                  <div class="ctl">
-                    <button class="btn ghost sm" id="wdTest" data-i18n="set.webdavTest">测试连接</button>
-                    <button class="btn ghost sm" id="wdRefresh" data-i18n="set.webdavList">刷新远端</button>
-                    <button class="btn sm" id="wdUpload" data-i18n="set.webdavUpload">立即上传</button>
-                  </div>
-                </div>
-                <div class="bak-list" id="wdList"></div>
-                <div class="set-row" style="border:none">
-                  <div class="lab"><div class="d" data-i18n="set.webdavTip">上传会先做一次完整本地备份，再推送到远端目录。</div></div>
-                </div>
-              </div>
-            </div>
+            <!-- v1.17.2（#4）：WebDAV 管理已整体迁到「功能管理 → WebDAV 管理」，此处不再保留 -->
 
             <!-- v1.8.0：Kindle 推送从「其他平台导入」挪到设置 -->
             <div class="set-group" data-set="platform">
@@ -1353,7 +1362,7 @@
                 <div class="about-card">
                   <div class="about-logo"><img src="../assets/logo-256.png" alt="竹卷 · Volumen"></div>
                   <div class="about-name">竹卷 · Volumen</div>
-                  <div class="about-ver" id="aboutVer">v1.17.1</div>
+                  <div class="about-ver" id="aboutVer">v1.17.2</div>
                   <div class="about-desc" data-i18n="set.privacy">所有书籍与设置均保存在本机，不上传任何数据。</div>
                   <div class="about-meta" id="aboutMeta"></div>
                 </div>
@@ -1408,6 +1417,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16M4 11h16M4 16h10"/></svg>
     </button>
     <div class="rd-title" id="rdTitle"></div>
+    <button id="rdBmBtn" title="加书签"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5h12a1 1 0 0 1 1 1V21l-7-4.2L5 21V5.5a1 1 0 0 1 1-1z"/></svg></button>
     <button id="rdFull" title="全屏">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
     </button>
@@ -1429,6 +1439,22 @@
         <div class="rd-text" id="rdText"></div>
       </div>
     </div>
+  </div>
+
+  <!--
+    v1.17.2（#3）：选中文字后浮出的操作条。
+    根因是这一版之前只有「选中」没有「加书签」入口 —— 阅读器里
+    完全没有写 bookmarks 的代码，功能管理里的书签页永远是空的。
+  -->
+  <div class="rd-selbar" id="rdSelBar" aria-hidden="true">
+    <button class="rd-selbtn" id="rdSelBm">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5h12a1 1 0 0 1 1 1V21l-7-4.2L5 21V5.5a1 1 0 0 1 1-1z"/></svg>
+      <span data-i18n="reader.addBookmark">加书签</span>
+    </button>
+    <button class="rd-selbtn" id="rdSelCopy">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/></svg>
+      <span data-i18n="reader.copyText">复制</span>
+    </button>
   </div>
 
   <div class="rd-foot" id="rdFoot">
@@ -1538,8 +1564,10 @@
 
   <div class="ab-body">
     <div class="ab-stage">
-      <div class="ab-art" id="abArt">
-        <div class="ab-art-ph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></div>
+      <!-- v1.17.2（#2）：去掉上方封面图，书名只在舞台顶部大号显示，曲名紧随其下 -->
+      <div class="ab-head">
+        <div class="ab-booktitle" id="abBookTitle">—</div>
+        <div class="ab-trackname" id="abTrackName">—</div>
       </div>
 
       <div class="ab-wavewrap" id="abWaveWrap">
@@ -1549,7 +1577,6 @@
 
       <div class="ab-songbar">
         <button class="ab-heart" id="abFav" title="收藏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.3l-1.1-1a13.4 13.4 0 0 1-4.2-3.9A8.5 8.5 0 0 1 4.6 10a4.4 4.4 0 0 1 7.4-3.2A4.4 4.4 0 0 1 19.4 10c0 1.8-.7 3.5-2.1 5.4a13.4 13.4 0 0 1-4.2 3.9z"/></svg></button>
-        <div class="ab-songname" id="abTrackName">—</div>
         <div class="ab-songmore" id="abMore">
           <button class="ab-more-btn" id="abMoreBtn" title="更多"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
         </div>

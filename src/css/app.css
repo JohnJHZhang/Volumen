@@ -1673,6 +1673,47 @@ input[type="range"]::-webkit-slider-thumb {
 }
 /* 宽屏模式：版心放宽后正文两侧留白同步加大，避免贴边 */
 .reader[data-rd-width="wide"] .rd-page { padding-left: max(var(--rd-pad, 34px), 6vw); padding-right: max(var(--rd-pad, 34px), 6vw); }
+
+/*
+ * v1.17.2（#3）：选中文字后浮出的操作条。
+ * 之前只有「选中」没有「加书签」入口，书签页永远空着。
+ */
+.rd-text, .rd-ch-title { user-select: text; -webkit-user-select: text; }
+.rd-selbar {
+  position: fixed; z-index: 40;
+  display: flex; align-items: center; gap: 2px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--rd-selbar-bg, rgba(30,30,32,.92));
+  box-shadow: 0 10px 28px -10px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.14);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  opacity: 0; pointer-events: none;
+  transform: translateY(4px) scale(.97);
+  transition: opacity .13s var(--ease), transform .13s var(--ease);
+}
+.rd-selbar.on { opacity: 1; pointer-events: auto; transform: translateY(0) scale(1); }
+.rd-selbtn {
+  display: flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 9px;
+  border-radius: 7px;
+  color: rgba(255,255,255,.92);
+  font-size: 12px; font-weight: 540;
+  cursor: pointer;
+  transition: background .13s;
+}
+.rd-selbtn svg { width: 14px; height: 14px; }
+.rd-selbtn:hover { background: rgba(255,255,255,.16); }
+.rd-selbtn:active { transform: scale(.96); }
+/* 浅色主题下操作条不必那么重 */
+.reader[data-rd="light"] .rd-selbar,
+.reader[data-rd="sepia"] .rd-selbar,
+.reader[data-rd="green"] .rd-selbar { background: rgba(255,255,255,.96); box-shadow: 0 10px 28px -10px rgba(0,0,0,.24), 0 1px 4px rgba(0,0,0,.08); }
+.reader[data-rd="light"] .rd-selbtn,
+.reader[data-rd="sepia"] .rd-selbtn,
+.reader[data-rd="green"] .rd-selbtn { color: var(--rd-fg, #1d1d1f); }
+.reader[data-rd="light"] .rd-selbtn:hover,
+.reader[data-rd="sepia"] .rd-selbtn:hover,
+.reader[data-rd="green"] .rd-selbtn:hover { background: rgba(0,0,0,.06); }
 .rd-foot button {
   width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center;
   color: var(--rd-fg); opacity: .7;
@@ -2488,23 +2529,28 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .ab-stage > * { flex: 0 0 auto; }
 
-/* ---- 封面 ---- */
-.ab-art {
+/* ---- 书名区（v1.17.2 #2：取消封面图，书名只在上方显示） ---- */
+.ab-head {
   flex: 0 0 auto;
-  position: relative;          /* 必须：.gen-cover 是 absolute inset:0，缺这行会铺满整个播放器 */
-  width: 96px; height: 96px;
-  border-radius: 14px; overflow: hidden;
-  background: var(--bg-sunken);
-  box-shadow: 0 14px 34px -12px rgba(0,0,0,.42), 0 2px 8px rgba(0,0,0,.08);
-  display: grid; place-items: center;
-  transition: transform .4s var(--ease);
-  align-self: center;
+  display: flex; flex-direction: column;
+  align-items: center; gap: 6px;
+  text-align: center;
+  padding-bottom: 2px;
 }
-.abook.playing .ab-art { transform: scale(1.03); }
-.ab-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.ab-art .gen-cover { width: 100%; height: 100%; }
-.ab-art-ph { color: var(--text-3); opacity: .4; }
-.ab-art-ph svg { width: 34px; height: 34px; }
+.ab-booktitle {
+  max-width: 100%;
+  font-size: 22px; font-weight: 700;
+  letter-spacing: .01em;
+  line-height: 1.28;
+  overflow: hidden; text-overflow: ellipsis;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.ab-trackname {
+  max-width: 100%;
+  font-size: 12.5px; font-weight: 500;
+  color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* ---- 彩色波形 ---- */
 /*
@@ -2566,7 +2612,8 @@ input[type="range"]::-webkit-slider-thumb {
 .ab-songname {
   flex: 1 1 auto; min-width: 0;
   text-align: center;
-  font-size: 16px; font-weight: 620;
+  font-size: 13px; font-weight: 540;
+  color: var(--text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ab-songmore { flex: 0 0 auto; width: 30px; display: grid; place-items: center; }
@@ -2755,7 +2802,6 @@ input.ab-seek:disabled { opacity: .45; cursor: default; }
 
 @media (prefers-reduced-motion: reduce) {
   .ab-tr .bars i { animation: none; transform: scaleY(.6); }
-  .abook.playing .ab-art { transform: none; }
 }
 
 /* 窄窗口：列表收起为抽屉，避免把舞台挤成一条 */
@@ -2770,9 +2816,8 @@ input.ab-seek:disabled { opacity: .45; cursor: default; }
   }
   .abook.list-on .ab-tracks { transform: translateX(0); }
   .ab-stage { padding: 20px 22px; gap: 13px; }
-  .ab-art { width: 78px; height: 78px; }
+  .ab-booktitle { font-size: 18.5px; }
   .ab-wavewrap { height: clamp(100px, 18vh, 160px); }
-  .ab-songname { font-size: 14.5px; }
   .ab-ctrl { gap: 16px; }
 }
 
@@ -3931,6 +3976,9 @@ body.col-resizing * { cursor: col-resize !important; }
   display: flex; gap: 12px; flex-wrap: wrap;
   margin-bottom: 14px;
 }
+/* v1.17.2（#4）：WebDAV 服务预设 —— 一键填地址，省得用户自己拼端点 */
+.wd-presets { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+.wd-presets .btn { height: 26px; font-size: 11.5px; }
 .jg-form .sf-item {
   flex-direction: column; align-items: stretch;
   gap: 5px;

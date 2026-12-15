@@ -862,6 +862,21 @@ async function run(win) {
       out.rows = document.querySelectorAll('#abTracks .ab-tr').length;
       out.active0 = document.querySelectorAll('#abTracks .ab-tr.on').length;
       out.trackName = document.getElementById('abTrackName').textContent;
+      /* v1.17.2（#2）：封面取消 + 书名提到舞台顶部大号显示 */
+      const bt = document.getElementById('abBookTitle');
+      const wave = document.getElementById('abWaveWrap');
+      out.hasArt = !!document.querySelector('.ab-art, #abArt');
+      out.hasBookTitle = !!bt;
+      out.bookTitleText = bt ? bt.textContent.trim() : '';
+      if (bt && wave) {
+        const rb = bt.getBoundingClientRect();
+        const rw = wave.getBoundingClientRect();
+        out.titleAboveWave = rb.bottom <= rw.top + 1;
+        out.titleVisible = rb.width > 0 && rb.height > 0;
+        out.titleFont = parseFloat(getComputedStyle(bt).fontSize) || 0;
+        const tn = document.getElementById('abTrackName');
+        out.trackFont = tn ? (parseFloat(getComputedStyle(tn).fontSize) || 0) : 0;
+      }
       // 倍速
       const rate = document.getElementById('abRate');
       const btn = rate.querySelector('[data-rate="1.5"]');
@@ -890,6 +905,11 @@ async function run(win) {
     })()`);
     log('audiobook player opens + track list', ab.open && ab.rows === 3 && ab.active0 === 1,
       `open=${ab.open} "${ab.title}" rows=${ab.rows} track="${ab.trackName}"`);
+    log('v1.17.2 audiobook: 封面图已移除，书名只在舞台顶部',
+      !ab.hasArt && ab.hasBookTitle && ab.titleAboveWave && ab.titleVisible,
+      `art=${ab.hasArt} title=${ab.hasBookTitle} text="${ab.bookTitleText}" above=${ab.titleAboveWave} visible=${ab.titleVisible}`);
+    log('v1.17.2 audiobook: 书名比曲名更显眼（字号更大）',
+      ab.titleFont >= ab.trackFont + 4, `title=${ab.titleFont}px track=${ab.trackFont}px`);
     log('audiobook speed control', ab.rate === 1.5, `rate=${ab.rate}`);
     log('audiobook volume control', ab.volume === 30 && ab.volText === '30%',
       `volume=${ab.volume} label=${ab.volText}`);
@@ -2743,38 +2763,58 @@ async function run(win) {
    * #4b 坚果云云同步：必须是功能管理下的独立二级菜单，且地址不用填。
    * 真连服务器放在 diag-jianguo-1170.js 里用 WebDAV 桩验。
    */
-  const jg117 = await js(`(async () => {
+  /*
+   * v1.17.2（#4）：原「坚果云云同步」卡片已被「WebDAV 管理」取代，
+   * 原三条断言是「必须有坚果云卡片 / 表单只能填账号+应用密码」，与新界面直接冲突，
+   * 因此改写为验证新契约：功能管理下有 WebDAV 二级页、坚果云作为预设一键可填、
+   * 且设置页里不再重复出现同一份表单。
+   */
+  const wd1172 = await js(`(async () => {
     const w = (ms) => new Promise(r => setTimeout(r, ms));
     window.App.goto('sources'); await w(220);
     window.TOOLS.showPanel(null); await w(140);
-    const card = document.getElementById('hubJianguo');
-    window.TOOLS.showPanel('jianguo'); await w(240);
-    const panel = document.getElementById('srcPanelJianguo');
+    const card = document.getElementById('hubWebdav');
+    window.TOOLS.showPanel('webdav'); await w(260);
+    const panel = document.getElementById('srcPanelWebdav');
+    /* 点一下「坚果云」预设，验证地址能被一键填好 */
+    const pre = document.querySelector('#wdPresets [data-wd="jianguo"]');
+    if (pre) pre.click(); await w(80);
+    const urlEl = document.getElementById('wdUrl');
     const out = {
       card: !!card,
+      oldCard: !!document.getElementById('hubJianguo'),
       panel: !!panel,
       on: panel ? panel.classList.contains('on') : false,
       title: (document.getElementById('srcSubTitle') || {}).textContent || '',
-      hasUser: !!document.getElementById('jgUser'),
-      hasPass: !!document.getElementById('jgPass'),
-      hasAuto: !!document.getElementById('jgAuto'),
-      hasPushSrc: !!document.getElementById('jgPushSrc'),
-      hasPushBak: !!document.getElementById('jgPushBak'),
+      hasUser: !!document.getElementById('wdUser'),
+      hasPass: !!document.getElementById('wdPass'),
+      hasUrl: !!urlEl,
+      hasDir: !!document.getElementById('wdDir'),
+      hasAuto: !!document.getElementById('wdAuto'),
+      hasTest: !!document.getElementById('wdTest'),
+      hasUpload: !!document.getElementById('wdUpload'),
+      urlFilled: !!urlEl && /jianguoyun/.test(urlEl.value),
+      /* 设置页里不能再有同一个 id（id 唯一，有第二个说明两份表单并存） */
+      dupInSettings: document.querySelectorAll('[data-set="webdav"]').length,
     };
-    /* 地址由主进程补，界面上不该有输入框 */
-    out.hasUrlField = !!document.getElementById('jgUrl');
     window.TOOLS.showPanel(null); await w(160);
     return out;
   })()`);
-  log('v1.17.0 jianguoyun: its own second-level page under 功能管理',
-    !jg117.error && jg117.card && jg117.panel && jg117.on && !!jg117.title,
-    jg117.error || `card=${jg117.card} on=${jg117.on} title="${jg117.title}"`);
-  log('v1.17.0 jianguoyun: form asks for account + app password only',
-    !jg117.error && jg117.hasUser && jg117.hasPass && !jg117.hasUrlField,
-    jg117.error || `user=${jg117.hasUser} pass=${jg117.hasPass} urlField=${jg117.hasUrlField}`);
-  log('v1.17.0 jianguoyun: offers source sync, full backup and auto sync',
-    !jg117.error && jg117.hasPushSrc && jg117.hasPushBak && jg117.hasAuto,
-    jg117.error || `src=${jg117.hasPushSrc} bak=${jg117.hasPushBak} auto=${jg117.hasAuto}`);
+  log('v1.17.2 webdav: under 功能管理 as its own second-level page',
+    !wd1172.error && wd1172.card && wd1172.panel && wd1172.on && !!wd1172.title,
+    wd1172.error || `card=${wd1172.card} on=${wd1172.on} title="${wd1172.title}"`);
+  log('v1.17.2 webdav: 坚果云卡片已下线，替换为通用 WebDAV',
+    !wd1172.error && !wd1172.oldCard,
+    wd1172.error || `oldCard=${wd1172.oldCard}`);
+  log('v1.17.2 webdav: form keeps url / user / pass / dir / auto',
+    !wd1172.error && wd1172.hasUrl && wd1172.hasUser && wd1172.hasPass && wd1172.hasDir && wd1172.hasAuto,
+    wd1172.error || `url=${wd1172.hasUrl} user=${wd1172.hasUser} pass=${wd1172.hasPass} dir=${wd1172.hasDir} auto=${wd1172.hasAuto}`);
+  log('v1.17.2 webdav: 坚果云预设一键填好地址，测试与上传按钮齐备',
+    !wd1172.error && wd1172.urlFilled && wd1172.hasTest && wd1172.hasUpload,
+    wd1172.error || `urlFilled=${wd1172.urlFilled} test=${wd1172.hasTest} upload=${wd1172.hasUpload}`);
+  log('v1.17.2 webdav: 设置页不再保留重复的 WebDAV 分组',
+    !wd1172.error && wd1172.dupInSettings === 0,
+    wd1172.error || `settingsGroups=${wd1172.dupInSettings}`);
 
   /* ---------------- v1.17.1 书源抓取链路加固 ---------------- */
   /*
@@ -2828,6 +2868,92 @@ async function run(win) {
   log('v1.17.1 source-fix: diagnosis / render / warmup-reset bridges exposed',
     !fix117.error && fix117.hasIpc && fix117.hasRenderIpc && fix117.hasResetIpc,
     fix117.error || `diag=${fix117.hasIpc} render=${fix117.hasRenderIpc} reset=${fix117.hasResetIpc}`);
+
+  /* ---------------- v1.17.2 有声书界面 / 阅读器书签 ---------------- */
+  /*
+   * #2 有声书：封面图整块取消，书名只在舞台顶部大号显示。
+   *    量真实几何：bookTitle 必须在波形上方，且舞台里不再有封面节点。
+   * #3 书签：选中正文 → 浮条出现 → 加书签真的写进 book.bookmarks。
+   *    这是原缺陷的核心（阅读器从来没有写过 bookmarks），必须端到端验证。
+   */
+  const bm1172 = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    const out = {};
+
+    /* 造一本有正文的书 */
+    const id = 'bm-1172';
+    window.S.state.index.books = window.S.state.index.books.filter((b) => b.id !== id);
+    window.S.state.index.books.push({
+      id, title: '书签测试书', author: 'T', type: 'book', format: 'EPUB',
+      chapters: 2, lastChapter: 0, bookmarks: [],
+    });
+    window.S.save();
+
+    /* 用阅读器内部接口打开，避免依赖真实文件 */
+    window.S.state.activeBook = window.S.findBook(id);
+    window.S.state.chapters = [{ title: '第一章 起' }, { title: '第二章 承' }];
+    window.S.state.chapterIndex = 1;
+    document.getElementById('reader').classList.add('on');
+    document.getElementById('rdChTitle').textContent = '第二章 承';
+    document.getElementById('rdText').textContent =
+      '黑暗森林法则的第一条是生存。文明不断扩张，而宇宙中的物质总量保持不变。';
+
+    /* 选中正文里的一段文字 */
+    const textNode = document.getElementById('rdText').firstChild;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, 12);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    const bar = document.getElementById('rdSelBar');
+    /* 直接走按钮 click，验证完整链路（不是只调内部函数） */
+    document.getElementById('rdSelBm').click();
+    await w(120);
+
+    const live = window.S.findBook(id);
+    out.bmCount = (live.bookmarks || []).length;
+    const m = (live.bookmarks || [])[0] || {};
+    out.chapter = m.chapter;
+    out.hasChapterTitle = !!m.chapterTitle;
+    out.textLen = String(m.text || '').length;
+    out.hasAt = typeof m.at === 'number' && m.at > 0;
+    out.persisted = JSON.stringify(window.S.state.index.books.find((b) => b.id === id).bookmarks || []).length > 2;
+
+    /* 再点一次同样的选区，应被去重拦下 */
+    sel.removeAllRanges(); sel.addRange(range);
+    document.getElementById('rdSelBm').click();
+    await w(90);
+    out.bmCountAfterDup = (window.S.findBook(id).bookmarks || []).length;
+
+    /* 工具页汇总里能看到它 */
+    out.inAll = (window.TOOLS.allBookmarks() || []).some((x) => x.bookId === id);
+    out.chipCount = (document.getElementById('hubBookmarkCount') || {}).textContent || '';
+
+    /* 浮条默认不可见，但结构存在 */
+    out.barExists = !!bar;
+    sel.removeAllRanges();
+    document.getElementById('reader').classList.remove('on');
+    window.S.state.index.books = window.S.state.index.books.filter((b) => b.id !== id);
+    window.S.save();
+    return out;
+  })()`);
+  log('v1.17.2 bookmark: 选中文字点加书签真的写进 book.bookmarks',
+    !bm1172.error && bm1172.bmCount === 1,
+    bm1172.error || `count=${bm1172.bmCount}`);
+  log('v1.17.2 bookmark: 字段完整（chapter / chapterTitle / text / at）',
+    !bm1172.error && bm1172.chapter === 1 && bm1172.hasChapterTitle && bm1172.textLen > 0 && bm1172.hasAt,
+    bm1172.error || `chapter=${bm1172.chapter} title=${bm1172.hasChapterTitle} len=${bm1172.textLen} at=${bm1172.hasAt}`);
+  log('v1.17.2 bookmark: 书签落盘到索引（不是只活在内存）',
+    !bm1172.error && bm1172.persisted,
+    bm1172.error || 'persisted=' + bm1172.persisted);
+  log('v1.17.2 bookmark: 重复加同一段被拦下',
+    !bm1172.error && bm1172.bmCountAfterDup === 1,
+    bm1172.error || `after=${bm1172.bmCountAfterDup}`);
+  log('v1.17.2 bookmark: 功能管理书签汇总能读到，计数徽标同步',
+    !bm1172.error && bm1172.inAll && bm1172.chipCount === '1',
+    bm1172.error || `inAll=${bm1172.inAll} chip="${bm1172.chipCount}"`);
 
   /* ---- v1.15.0 新增截图：#6 空态瘦身 / #3 净化规则 / #4 一键制作书源 ---- */
   await shot('24-search-empty-slim', `(async () => {
