@@ -526,6 +526,7 @@
          */
         let patched = false;
         if (!old.jsLib && s.jsLib) { old.jsLib = s.jsLib; patched = true; }
+        if (!old.variable && s.variable) { old.variable = s.variable; patched = true; }
         if ((!old.login || !old.login.ui) && s.login && s.login.ui) {
           old.login = Object.assign({}, old.login || {}, { ui: s.login.ui });
           patched = true;
@@ -581,6 +582,8 @@
         type: Number(s.type) || 0,
         /* v1.18.0（#2）：jsLib 是登录脚本的公共函数库，丢了登录就永远跑不通 */
         jsLib: s.jsLib || '',
+        /* v1.19.1（#1）：书源顶层 variable（线路/搜索源等）要一起落库 */
+        variable: s.variable || '',
         search: s.search || {}, detail: s.detail || {},
         toc: s.toc || {}, chapter: s.chapter || {},
         login: s.login || {},
@@ -1003,11 +1006,23 @@
            * 服务端原话（例如「登录校验失败！请检查密码是否正确」）比
            * 一句「登录失败」有用得多。所以 auth 里除了 loggedIn 还存
            * reason / messages / fields，面板重开还能看到上次的结果。
+           *
+           * v1.19.1（#1）：登录态的物料必须整体落盘 —— 聚合源（大灰狼）
+           * 登录后，搜索地址脚本要读 `source.getVariable()` 取服务器线路、
+           * 用 `cookie.getCookie(host)` 取 qttoken。只存一个 cookie 字符串
+           * 是不够的：
+           *   variable  —— 脚本 setArgument 写下的线路/搜索源等变量
+           *   cookies   —— per-host 罐（host → "qttoken=…; deviceId=…"）
+           *   loginInfo —— 登录表单键值（邮箱/密码/密钥/自定义项）
+           * 少了它们，登录后搜索仍按默认变量/空 cookie 发请求 → 搜不出书。
            */
           s.auth = {
             loggedIn: authed,
             cookie: d.cookie || '',
             token: d.token || '',
+            variable: d.variable || '',
+            cookies: (d.cookies && typeof d.cookies === 'object') ? d.cookies : {},
+            loginInfo: d.loginInfo || '',
             mode: d.mode === 'script' ? 'account' : mode,
             user: mode === 'account' ? cred.username : '',
             reason: d.reason || '',

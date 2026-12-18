@@ -8,12 +8,12 @@
 
 整个应用**不依赖任何第三方运行时库**——EPUB 解析、ZIP 解包与打包、PDF 图像流提取、HTML 选择器引擎、编码嗅探、章节切分、MOBI 解析与格式转换、SMTP 客户端、WebDAV 客户端全部自研，安装包即开即用。它还内嵌了 6 款开源或免费商用字体，不依赖用户系统里装了什么字。
 
-- **当前版本**：1.19.0
+- **当前版本**：1.19.1
 - **支持平台**：macOS 11.0+（Apple Silicon / Intel）、Windows 10+（64 位）
 - **界面语言**：简体中文 · 繁體中文 · English · 한국어 · 日本語
 - **设计基调**：首页为 IT 遥测看板风格，内容页保持 Apple 简约风格
 - **仓库**：[github.com/JohnJHZhang/Volumen](https://github.com/JohnJHZhang/Volumen)（原 `Folio`，GitHub 会自动重定向）
-- **下载**：[Releases](https://github.com/JohnJHZhang/Volumen/releases) · [变更记录](CHANGELOG.md)
+- **下载**：[Releases](https://github.com/JohnJHZhang/Volumen/releases) · [变更记录](RELEASE-v1.19.1.md)
 
 ---
 
@@ -783,7 +783,20 @@ gh api -X PATCH repos/<owner>/<repo>/releases/assets/<id> -f name="Volumen-<vers
 
 ---
 
+### 46. v1.19.1 变更速览
 
+修订号更新：修登录后的 Legado 书源（大灰狼聚合）搜不出书；修一键制作书源在三类站点（幽香书房 / 西瓜书屋 / 第一版主）上的报错。
+
+| # | 类型 | 项目 | 详情 |
+| --- | --- | --- | --- |
+| 1 | 修复 | 登录后的 Legado 书源搜不出书 | JS 地址规则求值（主线程试跑 → `needsAjax` 升级 Worker）、Worker 内嵌套 Worker + `Atomics.wait` 做同步 `java.ajax`、JS 沙箱宿主（java / cookie / source / book / Packages / getArguments）、`</js>` 尾段续接、`data:;base64,…` 载荷协议、`java.put/get` 跨规则共享、`legado-runtime.normalize` 返回 cookies / variable / loginInfo、主进程按书源 key 缓存 kv（`withLegadoState`）、`normalizeSource` 保留顶层 `variable`；mock 端到端 18/18 PASS |
+| 2 | 修复 | 幽香书房报「命中 captcha」 | `isShellPage` 对泛词加豁免：页面够长或站内链接够多时不再判壳；强特征（just a moment / `__cf_chl` / cf-browser-verification）仍一律判壳 |
+| 3 | 修复 | 西瓜书屋 / 第一版主只回 39 字节守卫页 | maker 新增 `grabSmart`（HTTP 失败 / 过短 / 命中壳 → 渲染兜底），主进程 `maker.setEngine` 注入 `renderPage`；探测阶段需要渲染时在搜索 / 目录 / 正文规则末尾追加 `##{"webView":true}`（只追加一次） |
+| 4 | 修复 | 第一版主目录识别不完整 | `findTocLink` 跳过指向自身的链接 + 补「从头开始 / 完整目录」文案；`probeToc` 全部候选按章节特征打分择优；`verifyChain` 预览块阈值放宽为「链接页更多就采信」 |
+| 5 | 修复 | 导出规则 `##{...}` 选项段位置错乱 | `legadoize` 先摘 `##{"webView":true}`，转换完再补回串尾，不再导出 `@css:#content##{...}@html` |
+| 6 | 验证 | 回归与单测 | `scripts/verify-1.19.1.js` **46 项**全 PASS；`check-extract` 95/95；`check-engine` 97/102（与基线一致）；`verify-1.19.0.js` 56/56；大灰狼 mock e2e 18/18 |
+
+---
 
 ### 安全设计
 

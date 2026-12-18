@@ -455,6 +455,12 @@ maker.setEngine({
     if (r.status >= 400) throw new Error('HTTP ' + r.status);
     return r.body;
   },
+  /*
+   * v1.19.1（#2）：有些站点首页只回一个 39 字节的守卫脚本
+   * （`<script src="/_guard/auto.js"></script>`），纯 HTTP 抓不到任何内容。
+   * 把隐藏窗口渲染借给 maker，探测到「空壳页」时自动升级到真浏览器。
+   */
+  renderPage: async (url, opts) => renderPage(url, Object.assign({ wait: 1500 }, opts || {})),
 });
 // WebDAV 复用 Electron 的 net.fetch，自动继承系统代理与证书策略
 webdav.setFetcher((u, o) => net.fetch(u, o));
@@ -1077,7 +1083,8 @@ function registerIpc() {
     }
     const url = String(p.url || ch.url || '').trim();
     if (!url) throw new Error('该章节没有可抓取的地址');
-    const r = await engine.fetchChapter(source, url);
+    /* v1.19.1：正文规则依赖 java.put/get 的 book_id 等，跨 IPC 要走缓存 */
+    const r = await withLegadoState(source, () => engine.fetchChapter(source, url));
     ch.url = url;
     ch.text = r.content || '（本章内容为空）';
     /*
@@ -1592,17 +1599,64 @@ ${navItems}
     return engine.normalizeSource(res.body);
   });
   handle('source:parseText', (txt) => engine.normalizeSource(txt));
-  handle('source:search', async (source, keyword, page, opts) => engine.searchSource(source, keyword, page || 1, opts || {}));
-  handle('source:detail', async (source, bookUrl) => engine.fetchDetail(source, bookUrl));
-  handle('source:toc', async (source, bookUrl) => engine.fetchToc(source, bookUrl));
+  /*
+   * v1.19.1（#1）：Legado 规则的 `java.put / java.get` 共享表（kv）要跨 IPC 活着。
+   *
+   * 大灰狼这类聚合源：`ruleToc.chapterList` 里 `java.put('book_id', …)`，
+   * `ruleToc.chapterUrl` 里 `java.get('book_id')` 再拼下一段 data: 载荷。
+   * 但渲染层是「一次 IPC 拿详情 / 再发一次 IPC 拿目录 / 再发一次拿正文」，
+   * 主进程每次收到的都是反序列化出来的**新** source 对象，挂在
+   * `source.__legadoState` 上的 kv 根本传不过去 —— 正文的 book_id 就丢了。
+   * 所以在主进程按书源 key 缓存一份 kv，调用前灌回去、调用后收回来。
+   */
+  const legadoKvCache = new Map();
+  const legadoKeyOf = (source) => {
+    const s = source || {};
+    return String(s.id || s.url || s.name || '');
+  };
+  const withLegadoState = async (source, fn) => {
+    const key = legadoKeyOf(source);
+    const cached = key && legadoKvCache.get(key);
+    if (cached && source && typeof source === 'object') {
+      const st = source.__legadoState || {};
+      source.__legadoState = {
+        variable: st.variable != null ? st.variable : (cached.variable || ''),
+        cookies: Object.assign({}, cached.cookies || {}, st.cookies || {}),
+        loginInfo: st.loginInfo != null ? st.loginInfo : (cached.loginInfo || ''),
+        kv: Object.assign({}, cached.kv || {}, st.kv || {}),
+      };
+    }
+    try {
+      return await fn();
+    } finally {
+      if (key && source && source.__legadoState) {
+        const st = source.__legadoState;
+        legadoKvCache.set(key, {
+          variable: st.variable || '',
+          cookies: Object.assign({}, st.cookies || {}),
+          loginInfo: st.loginInfo || '',
+          kv: Object.assign({}, st.kv || {}),
+        });
+      }
+    }
+  };
+
+  handle('source:search', async (source, keyword, page, opts) => withLegadoState(source,
+    () => engine.searchSource(source, keyword, page || 1, opts || {})));
+  handle('source:detail', async (source, bookUrl) => withLegadoState(source,
+    () => engine.fetchDetail(source, bookUrl)));
+  handle('source:toc', async (source, bookUrl) => withLegadoState(source,
+    () => engine.fetchToc(source, bookUrl)));
   /*
    * v1.16.0（#3）：详情 + 目录一次拿全。
    * 目录页与详情页分离的站点必须靠 detail.tocUrl 才知道去哪取章节；
    * 前端并行发两个请求（都拿详情页地址）会把「站点正常」误报成
    * 「目录规则没抽到任何章节」。
    */
-  handle('source:detailToc', async (source, bookUrl) => engine.fetchDetailAndToc(source, bookUrl));
-  handle('source:chapter', async (source, chapterUrl) => engine.fetchChapter(source, chapterUrl));
+  handle('source:detailToc', async (source, bookUrl) => withLegadoState(source,
+    () => engine.fetchDetailAndToc(source, bookUrl)));
+  handle('source:chapter', async (source, chapterUrl) => withLegadoState(source,
+    () => engine.fetchChapter(source, chapterUrl)));
   handle('source:probe', async (source) => engine.probeSource(source));
   handle('source:login', async (source, cred) => engine.verifyLogin(source, cred || {}));
 
@@ -1720,7 +1774,7 @@ ${navItems}
       while (queue.length) {
         const { c, i } = queue.shift();
         try {
-          const r = await engine.fetchChapter(source, c.url);
+          const r = await withLegadoState(source, () => engine.fetchChapter(source, c.url));
           out[i] = { title: c.title || r.title, text: r.content || '（本章内容为空）' };
         } catch (e) {
           out[i] = { title: c.title, text: '（本章抓取失败：' + e.message + '）' };
