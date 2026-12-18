@@ -35,6 +35,9 @@ contextBridge.exposeInMainWorld('folio', {
   importBook: (p) => invoke('book:import', p),
   bookChapters: (id) => invoke('book:chapters', id),
   bookChapter: (id, i) => invoke('book:chapter', id, i),
+  /* v1.18.1（#3）：换源后写入新目录 / 按需抓取新源章节正文 */
+  saveBookToc: (payload) => invoke('book:saveToc', payload),
+  fetchBookChapter: (payload) => invoke('book:fetchChapter', payload),
   bookChaptersText: (id) => invoke('book:chaptersText', id),
   deleteBookText: (id) => invoke('book:deleteText', id),
   // v1.9.0：功能管理 → 格式转换（输出到源文件同目录）

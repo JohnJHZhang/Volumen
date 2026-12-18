@@ -737,6 +737,24 @@ gh api -X PATCH repos/<owner>/<repo>/releases/assets/<id> -f name="Volumen-<vers
 
 **真实书源实测结论（如实记录）**：本版解决的是「软件根本没有执行登录脚本」的问题。用用户提供的书源文件与账号实测，脚本四阶段全部执行成功，请求确实打到 `https://v5.langge.uk/login_api`（请求体带 `register_email` / `password`），但**服务端拒绝了该账号** —— 首次返回「登录校验失败！请检查密码是否正确」，连续尝试后改为「多次登录失败，请2小时后重试！」（限流）。该账号能否登录成功取决于服务端，当前服务端明确拒绝；本版把服务端原话如实呈现，不把它包装成「修好了就能登录」。
 
+### 44. v1.18.1 变更速览
+
+修订号更新：修四处日常最硌手的问题 —— 书源登录框跟随当前书源行下方、登录脚本缺 `jsLib` 时给出可读原因并可一键补齐、换源后自动拉取新源目录与正文、复合编号目录的排序修正。
+
+| # | 类型 | 项目 | 详情 |
+| --- | --- | --- | --- |
+| 1 | 优化 | 书源登录面板跟随当前登录书源行下方 | `placeLoginPanel()` 把 `#srcPanelLogin` 插到 `.src-row[data-sid]` 正下方；列表重建后仍跟随当前行；换一个源登录即挪到新行下方；当前行被筛选掉时面板收起并回到 `#srcList` 之后；点「取消」复位。顺带修掉面板成为 `#srcList` 子节点后被 `list.innerHTML` 重建清掉的隐藏缺陷（模块内保留元素引用，重建后再挂回） |
+| 2 | 修复 | 登录提示「登录脚本加载失败：host is not defined」 | `lib/legado-runtime.js normalize` 新增 `needsJsLib` / `missingIdent` / `hasJsLib`，缺 `jsLib` 时给出「登录脚本缺少公共函数库（jsLib）……请重新导入同一份书源文件补齐」；`jsLib` 加载失败与其它未定义标识符各自区分。`#loginMsg` 增加「重新导入书源补齐」按钮直达「导入新书源」；提示持久化到 `s.auth.reason / needsJsLib`；`byUrl` 补齐只补缺的 `jsLib` / `login.ui` 不覆盖本地规则；`jgMergeSources` / `maker:import` / `jianguo:downloadSources` 四处统一走补齐逻辑；新增 `src.needJsLibShort` / `src.needJsLibBtn` ×5 |
+| 3 | 优化 | 换源后自动拉取新源信息并更新章节 | `LIB.applySource` 用新源抓到的目录整体替换 `books/<id>.json` 章节表（标题 / 地址保留、正文留空），同步 `chapters` 数量；进度按标题对齐（完全一致 → 包含 → 比例兜底），`progress` / `addedAt` 不动；新源简介更新，书名 / 作者只在缺失时补、封面不动；打 `textStale: true`，`RD.goChapter` 翻到空正文时经 `book:fetchChapter` 按需抓取回写；IPC 失败如实显示「正文抓取失败：……」；取旧章名优先读磁盘旧目录；新增 `reader.fetchFail` ×5 |
+| 4 | 修复 | 复合编号（集 + 章）目录排序 | `chapterNum` 解析出 `{ num, vol, kind }`，排序键 `ord = vol * 100000 + num`；卷节点按 `num * 100000` 参与排序；识别书页开头「最新章节预览」折回正确位置，重复项按「同序号同标题」折掉并 `remap` 进度下标；4 条以下小目录不重排 |
+| 5 | 验证 | 回归与冒烟 | `scripts/verify-1.18.1.js` **63 项**全 PASS；冒烟 **219 条**全 PASS（基线 199 + 新增 20 条 v1.18.1 断言）；换源链路用本地 mock HTTP 站点端到端验证（详情 → 目录 → 落盘 → 按需抓章回写） |
+
+**为什么登录面板要留元素引用**：面板插到列表行下方后就成了 `#srcList` 的子节点，而 `SRC.render()` 会重写 `list.innerHTML` —— 面板会被一起清掉，之后 `$('#srcPanelLogin')` 永远返回 `null`，`openLogin` 里 `panel.classList.add('on')` 直接抛错。现在模块级 `loginPanelEl` 在重建前攥住引用，`loginPanel()` 取元素，重建后由 `placeLoginPanel()` 重新挂回。
+
+**为什么换源要读磁盘旧目录**：旧实现从 `S.state.chapters` 取当前章节标题 —— 那个数组只在阅读器打开时才加载，从详情页换源时永远是空的，进度只能按比例硬算；而且它可能还是**另一本书**的目录。现在直接读 `books/<id>.json`，仅当 `S.state.chapters` 确实属于这本书时才当后备。
+
+**为什么换源后正文留空**：换源后旧正文与新目录已经对不上，整本重抓既慢又浪费；改为「目录整体替换 + 翻到哪章抓哪章」，抓到的正文写回同一位置，下次打开直接读缓存。
+
 ---
 
 ## 二、1.2.0 变更说明

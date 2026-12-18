@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const http = require('http');
 const { execSync } = require('child_process');
 
 const root = path.join(__dirname, '..');
@@ -99,7 +100,7 @@ function buildEpubFixture() {
 
 /* ---------------- 主流程 ---------------- */
 async function run(win) {
-  const js = (code) => win.webContents.executeJavaScript(code, true);
+  const js = (code) => win.webContents.executeJavaScript(code, true).catch((e) => ({ error: String((e && e.message) || e) }));
 
   await js(`window.__ERR__ = []; window.addEventListener('error', e => window.__ERR__.push(String(e.message)));
     window.addEventListener('unhandledrejection', e => window.__ERR__.push('promise: ' + String(e.reason && e.reason.message || e.reason)));`);
@@ -2995,8 +2996,8 @@ async function run(win) {
   log('v1.17.3 maker: 制作器面板（输入 / 生成 / 步骤区）都在',
     !mk1173.error && mk1173.hasSteps && mk1173.hasUrl && mk1173.hasGo,
     mk1173.error || `steps=${mk1173.hasSteps} url=${mk1173.hasUrl} go=${mk1173.hasGo}`);
-  log('v1.17.3 version: 侧栏版本号显示 v1.18.0',
-    !mk1173.error && mk1173.version === 'v1.18.0', mk1173.error || mk1173.version);
+  log('v1.17.3 version: 侧栏版本号显示 v1.18.1',
+    !mk1173.error && mk1173.version === 'v1.18.1', mk1173.error || mk1173.version);
 
   /* ---------------- v1.18.0 书源批量操作 / 置顶 / 单源搜索 / 脚本登录 ---------------- */
   const b1180 = await js(`(async () => {
@@ -3212,6 +3213,276 @@ async function run(win) {
   const v1180Bad = Object.keys(v1180Keys).filter((k) => v1180Keys[k].length);
   log('v1.18.0 keys present in all 5 languages', v1180Bad.length === 0,
     v1180Bad.length ? v1180Bad.map((k) => k + ':' + v1180Keys[k].slice(0, 3).join(',')).join(' | ') : 'all present');
+
+  /* ---------------- v1.18.1 登录面板跟随行 / 缺 jsLib 诊断 / 换源新目录 / 复合编号排序 ---------------- */
+  const b1181 = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    const out = {};
+    const saved = window.S.state.index.sources;
+    const mk = (id, name) => ({
+      id, name, url: 'https://' + id + '.test', enabled: true,
+      search: { url: '/s?q={{key}}', list: '.x', name: 'a@text' },
+    });
+    window.S.state.index.sources = [mk('r1', '甲源'), mk('r2', '乙源'), mk('r3', '丙源')];
+    window.App.goto('sources'); await w(220);
+    window.SRC.showPane('list'); window.SRC.render(); await w(160);
+
+    /* 打开第二个源的登录面板 → 面板必须紧跟在 r2 行之后 */
+    const rows = Array.from(document.querySelectorAll('#srcList .src-row'));
+    const r2row = rows.find(x => x.dataset.sid === 'r2');
+    r2row.querySelector('[data-login]').click(); await w(220);
+    const panel = document.getElementById('srcPanelLogin');
+    out.followOpen = !!(panel && panel.classList.contains('on'));
+    out.afterR2 = !!(panel && r2row.nextElementSibling === panel && panel.parentNode === document.getElementById('srcList'));
+    out.panelInsideList = !!(panel && panel.parentNode && panel.parentNode.id === 'srcList');
+
+    /* 列表重建（筛选 / 重新渲染）后面板仍在当前行下方 */
+    window.SRC.render(); await w(160);
+    const r2b = Array.from(document.querySelectorAll('#srcList .src-row')).find(x => x.dataset.sid === 'r2');
+    out.stillAfterR2 = !!(r2b && r2b.nextElementSibling === panel);
+
+    /* 换到第三个源的登录面板 → 面板挪到 r3 行后，不再挂在 r2 后 */
+    const r3row = Array.from(document.querySelectorAll('#srcList .src-row')).find(x => x.dataset.sid === 'r3');
+    r3row.querySelector('[data-login]').click(); await w(220);
+    out.afterR3 = !!(r3row.nextElementSibling === panel);
+    const r2c = Array.from(document.querySelectorAll('#srcList .src-row')).find(x => x.dataset.sid === 'r2');
+    out.noLongerAfterR2 = !!(r2c && r2c.nextElementSibling !== panel);
+
+    /* 筛选把当前行过滤掉 → 面板回列表之后并收起，不挂在错误的行下 */
+    const fi = document.getElementById('srcFilterInput');
+    fi.value = '甲源'; fi.dispatchEvent(new Event('input')); await w(200);
+    out.hiddenWhenRowFiltered = !panel.classList.contains('on');
+    out.backAfterList = !!(panel.parentNode && panel.parentNode.id !== 'srcList');
+    fi.value = ''; fi.dispatchEvent(new Event('input')); await w(200);
+    out.restored = document.querySelectorAll('#srcList .src-row').length === 3;
+
+    /* 关闭面板：收起并回到 #srcList 之后 */
+    document.getElementById('loginCancel').click(); await w(180);
+    out.closed = !panel.classList.contains('on');
+    out.closedBack = !!(panel.previousElementSibling === document.getElementById('srcList'));
+
+    window.S.state.index.sources = saved;
+    await window.S.saveNow();
+    window.SRC.render();
+    return out;
+  })()`);
+  log('v1.18.1 login panel: 打开时插在当前书源行正下方',
+    !b1181.error && b1181.followOpen && b1181.afterR2 && b1181.panelInsideList,
+    b1181.error || `open=${b1181.followOpen} afterR2=${b1181.afterR2} inside=${b1181.panelInsideList}`);
+  log('v1.18.1 login panel: 列表重建后仍跟随当前行，换源后挪到新行下方',
+    !b1181.error && b1181.stillAfterR2 && b1181.afterR3 && b1181.noLongerAfterR2,
+    b1181.error || `still=${b1181.stillAfterR2} afterR3=${b1181.afterR3} notR2=${b1181.noLongerAfterR2}`);
+  log('v1.18.1 login panel: 当前行被过滤掉时收起并回列表之后，取消后复位',
+    !b1181.error && b1181.hiddenWhenRowFiltered && b1181.backAfterList && b1181.restored &&
+    b1181.closed && b1181.closedBack,
+    b1181.error || `hide=${b1181.hiddenWhenRowFiltered} back=${b1181.backAfterList} restored=${b1181.restored} closed=${b1181.closed}/${b1181.closedBack}`);
+
+  /* 登录脚本缺 jsLib：诊断原因可读 + needsJsLib；面板显示提示与「重新导入」按钮 */
+  const b1181lib = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    const out = {};
+    const saved = window.S.state.index.sources;
+    const noLib = {
+      id: 'nl1', name: '缺库脚本源', url: 'https://nolib.test', enabled: true,
+      jsLib: '',
+      login: { url: 'let base = host[0];\\nfunction login(){ java.toast("ok"); }' },
+    };
+    const r = await window.folio.loginSource(noLib, { mode: 'account', username: 'u', password: 'p' });
+    const d = (r && r.data) || {};
+    out.okFalse = r && r.ok === true && d.ok === false;
+    out.needsJsLib = d.needsJsLib === true;
+    out.missing = d.missingIdent || '';
+    out.hasJsLib = d.hasJsLib;
+    out.reason = d.reason || '';
+    out.reasonReadable = /公共函数库（jsLib）/.test(out.reason) && /重新导入/.test(out.reason);
+
+    /* 面板：失败提示落库后重开仍能看到原因 + 引导按钮 */
+    noLib.auth = {
+      loggedIn: false, mode: 'account', reason: d.reason || '',
+      needsJsLib: true, missingIdent: d.missingIdent || '', at: Date.now(),
+    };
+    window.S.state.index.sources = [noLib];
+    window.App.goto('sources'); await w(200);
+    window.SRC.showPane('list'); window.SRC.render(); await w(160);
+    document.querySelector('#srcList .src-row[data-sid="nl1"] [data-login]').click(); await w(220);
+    const msg = document.getElementById('loginMsg');
+    out.msgShown = !!(msg && !msg.classList.contains('hide'));
+    out.msgHasReason = !!(msg && /公共函数库（jsLib）/.test(msg.textContent || ''));
+    out.msgHasBtn = !!(msg && msg.querySelector('button'));
+    out.btnText = msg && msg.querySelector('button') ? msg.querySelector('button').textContent.trim() : '';
+
+    window.S.state.index.sources = saved;
+    await window.S.saveNow();
+    window.App.goto('library'); await w(160);
+    return out;
+  })()`);
+  log('v1.18.1 login script: 缺 jsLib 返回 needsJsLib 与可读原因（不再是裸 host is not defined）',
+    !b1181lib.error && b1181lib.okFalse && b1181lib.needsJsLib && b1181lib.hasJsLib === false &&
+    b1181lib.missing === 'host' && b1181lib.reasonReadable,
+    b1181lib.error || `needs=${b1181lib.needsJsLib} has=${b1181lib.hasJsLib} miss=${b1181lib.missing} reason="${b1181lib.reason}"`);
+  log('v1.18.1 login panel: 缺 jsLib 时面板展示原因 + 「重新导入书源补齐」按钮',
+    !b1181lib.error && b1181lib.msgShown && b1181lib.msgHasReason && b1181lib.msgHasBtn,
+    b1181lib.error || `shown=${b1181lib.msgShown} reason=${b1181lib.msgHasReason} btn=${b1181lib.msgHasBtn} "${b1181lib.btnText}"`);
+
+  /* 换源：新源目录落盘到 books/<id>.json（离线 stub，不联网） */
+  const b1181toc = await js(`(async () => {
+    const out = {};
+    const info = await window.folio.sysInfo();
+    out.dataRoot = (info && info.data && info.data.dataRoot) || '';
+    const bookId = 'net-smoke-1181';
+    const chapters = [
+      { title: '第一集 第1章 开始', url: 'https://x.test/1' },
+      { title: '第一集 第2章 继续', url: 'https://x.test/2' },
+      { title: '第二集 第1章 新篇', url: 'https://x.test/3' },
+    ];
+    const sv = await window.folio.saveBookToc({ bookId, chapters });
+    out.saveOk = !!(sv && sv.ok && sv.data && sv.data.count === 3);
+    const rd = await window.folio.bookChapters(bookId);
+    out.readCount = (rd && rd.ok && rd.data && rd.data.chapters && rd.data.chapters.length) || 0;
+    out.readTitles = (rd && rd.ok && rd.data && rd.data.chapters || []).map(c => c.title).join('|');
+    /* 新目录正文为空 → book:chapter 返回空文本，阅读器据此按需抓取 */
+    const c0 = await window.folio.bookChapter(bookId, 0);
+    out.emptyText = !!(c0 && c0.ok && c0.data && !String(c0.data.text || '').trim());
+    /* 清掉这本测试书 */
+    await window.folio.deleteBookText(bookId);
+    return out;
+  })()`);
+  log('v1.18.1 switch-source: book:saveToc 写入新源目录（标题/地址保留、正文留空）',
+    !b1181toc.error && b1181toc.saveOk && b1181toc.readCount === 3 &&
+    /第一集 第1章/.test(b1181toc.readTitles) && b1181toc.emptyText,
+    b1181toc.error || `save=${b1181toc.saveOk} count=${b1181toc.readCount} titles="${b1181toc.readTitles}" empty=${b1181toc.emptyText}`);
+
+  /* 换源全链路：本地 mock 站点 → applySource → 新目录落盘 → 按需抓章回写 */
+  const mockBase = await new Promise((resolve, reject) => {
+    const srv = http.createServer((req, res) => {
+      const u = (req.url || '/').split('?')[0];
+      if (u === '/detail/1') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<h1>新源书名</h1><span class="author">新作者</span><div class="intro">新源简介</div><a class="toc" href="/toc/1">目录</a>');
+        return;
+      }
+      if (u === '/toc/1') {
+        const dd = Array.from({ length: 5 }, (_, i) => `<dd><a href="/ch/${i + 1}">第一集 第${i + 1}章 标题${i + 1}</a></dd>`).join('');
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<div id="list">${dd}</div>`);
+        return;
+      }
+      const m = /^\/ch\/(\d+)$/.exec(u);
+      if (m) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<h1>第一集 第${m[1]}章 标题${m[1]}</h1><div id="content"><p>这是第${m[1]}章的正文，内容足够长以便通过清洗规则，不会被当成导航行丢弃。</p></div>`);
+        return;
+      }
+      res.writeHead(404); res.end('nf');
+    });
+    srv.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+  const mockBaseUrl = 'http://127.0.0.1:' + mockBase.address().port;
+  const b1181src = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    const out = {};
+    const savedSrc = window.S.state.index.sources;
+    const savedBooks = window.S.state.index.books;
+    const bookId = 'net-smoke-1181b';
+    const mockSrc = {
+      id: 'mock-src-1181', name: '换源新源', url: ${JSON.stringify(mockBaseUrl)}, enabled: true,
+      detail: { name: 'h1@text', author: '.author@text', intro: '.intro@text', tocUrl: 'a.toc@href' },
+      toc: { list: '#list@tag.dd', name: 'a@text', link: 'a@href' },
+      chapter: { title: 'h1@text', content: '#content@html' },
+    };
+    window.S.state.index.sources = [mockSrc];
+    /* 旧书：NET 书、旧目录 2 章、读到第 2 章（下标 1） */
+    const oldBook = {
+      id: bookId, type: 'book', format: 'NET', title: '旧书名', author: '旧作者',
+      link: ${JSON.stringify(mockBaseUrl)} + '/old/1', sourceId: 'old-src', sourceName: '旧源', sourceUrl: ${JSON.stringify(mockBaseUrl)},
+      chapters: 2, lastChapter: 1, progress: 0.4, addedAt: 1700000000000, shelfId: null,
+    };
+    window.S.state.index.books = [oldBook];
+    await window.folio.saveBookToc({ bookId, chapters: [
+      { title: '第一集 第1章 标题1', url: ${JSON.stringify(mockBaseUrl)} + '/old/1' },
+      { title: '第一集 第2章 标题2', url: ${JSON.stringify(mockBaseUrl)} + '/old/2' },
+    ] });
+    await window.S.saveNow();
+
+    await window.LIB.applySource(bookId, { sourceId: 'mock-src-1181', sourceName: '换源新源', sourceUrl: ${JSON.stringify(mockBaseUrl)}, link: ${JSON.stringify(mockBaseUrl)} + '/detail/1' });
+    await w(200);
+    const b = window.S.findBook(bookId) || {};
+    out.switched = b.sourceId === 'mock-src-1181';
+    out.newCount = b.chapters;
+    /* 旧进度在第 2 章（第一集 第2章 标题2）→ 新目录同标题也在下标 1 */
+    out.newIndex = b.lastChapter;
+    out.textStale = b.textStale === true;
+    out.progressKept = b.progress === 0.4 && b.addedAt === 1700000000000;
+    out.intro = b.intro || '';
+    out.titleKept = b.title;
+    const rd = await window.folio.bookChapters(bookId);
+    out.tocLen = (rd.ok && rd.data.chapters.length) || 0;
+    out.tocTitles = ((rd.ok && rd.data.chapters) || []).map(c => c.title).join('|');
+
+    /* 打开阅读器：正文为空 → 按需用新源抓第 2 章并回写 */
+    await window.RD.open(bookId); await w(500);
+    const txt = document.getElementById('rdText').textContent || '';
+    out.rdText = txt.slice(0, 40);
+    out.rdFetched = /第2章的正文/.test(txt);
+    out.rdTitle = document.getElementById('rdChTitle').textContent || '';
+    const rawAfter = await window.folio.bookChapter(bookId, 1);
+    out.wroteBack = !!(rawAfter && rawAfter.ok && rawAfter.data && /第2章的正文/.test(rawAfter.data.text || ''));
+    const c0 = await window.folio.bookChapter(bookId, 0);
+    out.ch0StillEmpty = !!(c0 && c0.ok && c0.data && !String(c0.data.text || '').trim());
+    window.RD.close(); await w(120);
+
+    await window.folio.deleteBookText(bookId);
+    window.S.state.index.sources = savedSrc;
+    window.S.state.index.books = savedBooks;
+    await window.S.saveNow();
+    window.App.goto('library'); await w(160);
+    return out;
+  })()`);
+  log('v1.18.1 switch-source: 换源后目录替换为新源目录、按标题对齐进度、补简介',
+    !b1181src.error && b1181src.switched && b1181src.newCount === 5 && b1181src.newIndex === 1 &&
+    b1181src.textStale && b1181src.progressKept && b1181src.intro === '新源简介' && b1181src.tocLen === 5,
+    b1181src.error || `sw=${b1181src.switched} n=${b1181src.newCount} idx=${b1181src.newIndex} stale=${b1181src.textStale} kept=${b1181src.progressKept} intro="${b1181src.intro}" toc=${b1181src.tocLen}`);
+  log('v1.18.1 switch-source: 阅读器按需抓新源正文并回写，未翻到的章节仍为空',
+    !b1181src.error && b1181src.rdFetched && b1181src.wroteBack && b1181src.ch0StillEmpty,
+    b1181src.error || `fetched=${b1181src.rdFetched} wrote=${b1181src.wroteBack} ch0empty=${b1181src.ch0StillEmpty} text="${b1181src.rdText}"`);
+
+  /* 复合编号排序（渲染层外的纯函数已在 verify 覆盖；这里验渲染层 bookChapters 出口已按新序） */
+  const b1181ord = await js(`(async () => {
+    const bookId = 'net-smoke-1181c';
+    const list = [
+      { title: '第二集 第12章 十二', url: 'https://x.test/12' },
+      { title: '第二集 第11章 十一', url: 'https://x.test/11' },
+      { title: '第二集 第10章 十', url: 'https://x.test/10' },
+      ...Array.from({ length: 5 }, (_, i) => ({ title: '第一集 第' + (i + 1) + '章 标题' + (i + 1), url: 'https://x.test/a' + i })),
+      ...Array.from({ length: 12 }, (_, i) => ({ title: '第二集 第' + (i + 1) + '章 标题' + (i + 1), url: 'https://x.test/b' + i })),
+    ].map((c) => Object.assign({ text: '' }, c));
+    await window.folio.saveBookToc({ bookId, chapters: list });
+    const rd = await window.folio.bookChapters(bookId);
+    const out = {};
+    out.reordered = !!(rd && rd.ok && rd.data && rd.data.reordered);
+    out.len = (rd && rd.ok && rd.data && rd.data.chapters.length) || 0;
+    out.first = (rd && rd.ok && rd.data && rd.data.chapters[0] && rd.data.chapters[0].title) || '';
+    out.last = (rd && rd.ok && rd.data && rd.data.chapters[out.len - 1] && rd.data.chapters[out.len - 1].title) || '';
+    await window.folio.deleteBookText(bookId);
+    return out;
+  })()`);
+  log('v1.18.1 order: 「第二集 第N章」预览块经目录出口重排（首章回到第一集第1章）',
+    !b1181ord.error && b1181ord.reordered && b1181ord.len === 20 && /第一集 第1章/.test(b1181ord.first),
+    b1181ord.error || `reordered=${b1181ord.reordered} len=${b1181ord.len} first="${b1181ord.first}" last="${b1181ord.last}"`);
+  mockBase.close();
+
+  const v1181Keys = await js(`(() => {
+    const D = window.I18N.DICT;
+    const need = ['reader.fetchFail', 'src.needJsLibShort', 'src.needJsLibBtn'];
+    const out = {};
+    for (const k of ['zh-CN','zh-TW','en','ko','ja']) {
+      out[k] = need.filter(x => !D[k] || !D[k][x]);
+    }
+    return out;
+  })()`);
+  const v1181Bad = Object.keys(v1181Keys).filter((k) => v1181Keys[k].length);
+  log('v1.18.1 keys present in all 5 languages', v1181Bad.length === 0,
+    v1181Bad.length ? v1181Bad.map((k) => k + ':' + v1181Keys[k].slice(0, 3).join(',')).join(' | ') : 'all present');
 
   /* ---- v1.15.0 新增截图：#6 空态瘦身 / #3 净化规则 / #4 一键制作书源 ---- */
   await shot('24-search-empty-slim', `(async () => {

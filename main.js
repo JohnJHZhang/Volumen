@@ -969,6 +969,75 @@ function registerIpc() {
     try { return cleanup.apply(text, rules); } catch (_) { return text; }
   }
 
+  /*
+   * v1.18.1（#3）：换源后把新书源的章节目录落盘到 books/<id>.json。
+   *
+   * 旧实现换源只改书目里的 sourceId / link / chapters 数量，正文文件里
+   * 还是旧源的章节表与正文 —— 打开阅读器看到的目录和「来源书源」对不上，
+   * 新源的书也读不到。这里用新源目录整体替换章节表（正文留空，阅读器
+   * 翻到哪章按需抓哪章，见下面的 book:fetchChapter）。
+   */
+  handle('book:saveToc', (payload) => {
+    const p = payload || {};
+    const bookId = String(p.bookId || '');
+    const list = Array.isArray(p.chapters) ? p.chapters : [];
+    if (!bookId) throw new Error('缺少书籍 ID');
+    const chapters = list.map((c) => {
+      const row = {
+        title: String((c && c.title) || '').trim(),
+        url: String((c && c.url) || '').trim(),
+        text: '',
+      };
+      if (c && c.isVolume) row.isVolume = true;
+      return row;
+    }).filter((c) => c.title);
+    store.saveBookText(bookId, chapters);
+    store.clearOrderCache(bookId);
+    return { count: chapters.length };
+  });
+
+  /*
+   * v1.18.1（#3）：按目录下标抓取新源的章节正文并回写。
+   *
+   * 阅读器翻到「新源目录里、正文还没抓」的那一章时调用；抓到的正文写回
+   * books/<id>.json 的同一位置，下次打开直接读缓存，不会重复打站点。
+   */
+  handle('book:fetchChapter', async (payload) => {
+    const p = payload || {};
+    const bookId = String(p.bookId || '');
+    const index = Number(p.index) || 0;
+    const source = p.source || null;
+    if (!bookId) throw new Error('缺少书籍 ID');
+    if (!source) throw new Error('缺少书源');
+    const raw = store.loadBookText(bookId);
+    const ordered = store.loadBookTextOrdered(bookId);
+    const ch = ordered && ordered.chapters && ordered.chapters[index];
+    if (!ch) throw new Error('章节不存在');
+    if (ch.text && String(ch.text).trim() && !p.force) {
+      return { title: ch.title, text: withClean(ch.text), cached: true };
+    }
+    const url = String(p.url || ch.url || '').trim();
+    if (!url) throw new Error('该章节没有可抓取的地址');
+    const r = await engine.fetchChapter(source, url);
+    ch.url = url;
+    ch.text = r.content || '（本章内容为空）';
+    /*
+     * 回写：以磁盘上的原始数组为准。排序出口是浅拷贝，正常情况下 ch 就是
+     * raw.chapters 里的同一个对象；若目录被重排过（预览重复项被折掉），
+     * 再按 title+url 找一次，避免把正文写到被丢弃的副本上。
+     */
+    if (raw && Array.isArray(raw.chapters)) {
+      let target = raw.chapters[index];
+      if (!target || target.title !== ch.title) {
+        target = raw.chapters.find((c) => c && c.title === ch.title && (c.url || '') === url)
+          || raw.chapters.find((c) => c && c.title === ch.title);
+      }
+      if (target) { target.url = url; target.text = ch.text; }
+      store.saveBookText(bookId, raw.chapters);
+    }
+    return { title: ch.title || r.title || '', text: withClean(ch.text), cached: false };
+  });
+
   handle('book:chapters', (bookId) => {
     const t = store.loadBookText(bookId);
     if (!t) return { chapters: [] };
@@ -1252,6 +1321,11 @@ ${navItems}
         addedAt: (dup && dup.addedAt) || Date.now(),
         enabled: true,
       });
+      /*
+       * v1.18.1（#2）：同 URL 更新时保留旧条目里已有的 jsLib ——
+       * 新生成的书源不一定带公共函数库，覆盖掉会把登录脚本打回原形。
+       */
+      if (dup && !row.jsLib && dup.jsLib) row.jsLib = dup.jsLib;
       if (dup) {
         Object.assign(dup, row);
         added.push({ name: row.name, updated: true });
@@ -1926,7 +2000,9 @@ ${navItems}
     }
     const list = Array.isArray(parsed) ? parsed : (parsed.sources || []);
     if (!Array.isArray(list)) throw new Error('云端书源格式无法识别');
-    return { name: file, count: list.length, sources: list, bytes: buf.length };
+    /* v1.18.1（#2）：云端书源过一遍 normalizeSource，保证 jsLib / login.ui 不丢 */
+    const norm = engine.normalizeSource(JSON.stringify(list));
+    return { name: file, count: list.length, sources: norm.length ? norm : list, bytes: buf.length };
   });
 
   /* 上传整包备份（书籍 / 设置 / 书源 / 封面等），并回写同步时间 */

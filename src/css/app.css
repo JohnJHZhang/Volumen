@@ -2468,6 +2468,12 @@ input[type="range"]::-webkit-slider-thumb {
   background: var(--card);
   border: 1px solid var(--line);
 }
+/* v1.18.1（#1）：登录面板插在书源行下方时，与上方行、下方下一行都留出间距 */
+#srcList > #srcPanelLogin.on {
+  margin: -2px 0 10px;
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 8%, transparent);
+}
 #srcPanelLogin.on { display: block; }
 .src-login-form { display: flex; flex-direction: column; gap: 8px; }
 .src-login-form.hide { display: none !important; }

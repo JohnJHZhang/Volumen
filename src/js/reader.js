@@ -415,9 +415,44 @@
     index = clamp(index, 0, Math.max(0, S.state.chapters.length - 1));
     S.state.chapterIndex = index;
     const r = await window.folio.bookChapter(b.id, index);
-    if (!r.ok || !r.data) return;
-    $('#rdChTitle').textContent = r.data.title || (S.state.chapters.length > 1 ? t('reader.chapterN', { n: index + 1 }) : '');
-    $('#rdText').textContent = r.data.text;
+    let data = (r.ok && r.data) || null;
+    /*
+     * v1.18.1（#3）：换源后目录已经换成新源的，但正文是按需抓的。
+     * 翻到还没抓过正文的章节（text 为空 / 长度 0）时，用当前书源规则
+     * 抓这一章并回写 books/<id>.json，用户感知就是"换源后接着读"。
+     */
+    const needFetch = b.format === 'NET' && b.link && (!data || !String(data.text || '').trim());
+    if (needFetch && window.SRC && SRC.findSource) {
+      const src = SRC.findSource({
+        sourceId: b.sourceId, sourceUrl: b.sourceUrl, sourceName: b.sourceName,
+      });
+      if (src) {
+        $('#rdChTitle').textContent = t('msg.loading');
+        $('#rdText').textContent = '';
+        try {
+          const fr = await window.folio.fetchBookChapter({ bookId: b.id, index, source: src });
+          const fd = (fr && fr.ok && fr.data) || null;
+          if (fd && fd.text != null) {
+            data = { title: fd.title || (S.state.chapters[index] && S.state.chapters[index].title) || '', text: fd.text };
+            if (S.state.chapters[index]) S.state.chapters[index].length = String(fd.text).length;
+          } else if (fr && !fr.ok) {
+            /* IPC 包装把异常转成了 {ok:false,error}，这里要原样带出原因 */
+            data = {
+              title: (S.state.chapters[index] && S.state.chapters[index].title) || '',
+              text: t('reader.fetchFail', { msg: String(fr.error || '').slice(0, 80) }),
+            };
+          }
+        } catch (e) {
+          data = { title: (S.state.chapters[index] && S.state.chapters[index].title) || '',
+            text: t('reader.fetchFail', { msg: String((e && e.message) || e).slice(0, 80) }) };
+        }
+      }
+    }
+    if (!data) { $('#rdText').textContent = t('reader.fetchFail', { msg: '章节不存在' }); return; }
+    /* 章节标题来自目录：即使 book:chapter 拿不到正文，也要显示当前章名 */
+    const fallbackTitle = (S.state.chapters[index] && S.state.chapters[index].title) || '';
+    $('#rdChTitle').textContent = data.title || fallbackTitle || (S.state.chapters.length > 1 ? t('reader.chapterN', { n: index + 1 }) : '');
+    $('#rdText').textContent = data.text;
     $('#rdScroll').scrollTop = 0;
     // 更新目录高亮
     U.$$('#rdTocList .rd-toc-item').forEach((n, i) => n.classList.toggle('on', i === index));

@@ -1257,15 +1257,39 @@
     if (!src) { UI.toast(t('follow.noSource'), 'err'); return; }
 
     const oldChapter = Number(b.lastChapter) || 0;
-    const oldTitle = (S.state.chapters && S.state.chapters[oldChapter] && S.state.chapters[oldChapter].title) || '';
+    /*
+     * v1.18.1（#3）：旧实现从 S.state.chapters 取当前章节标题 —— 那个数组
+     * 只在阅读器打开时才加载，从详情页换源时永远是空的，进度只能按比例
+     * 硬算，经常落错章。这里改成直接读磁盘上的旧目录；
+     * 内存里的 S.state.chapters 只有在它确实属于这本书时才当后备。
+     */
+    const memChapters = (S.state.activeBook && S.state.activeBook.id === id && Array.isArray(S.state.chapters))
+      ? S.state.chapters : [];
+    let oldTitle = (memChapters[oldChapter] && memChapters[oldChapter].title) || '';
+    let oldTotal = Number(b.chapters) || 0;
+    try {
+      const oldToc = await window.folio.bookChapters(id);
+      const list = (oldToc && oldToc.ok && oldToc.data && oldToc.data.chapters) || [];
+      if (list.length) {
+        oldTotal = list.length;
+        /* 磁盘目录是权威来源：能读到就以它为准，避免被别的书的章名带偏 */
+        if (list[oldChapter]) oldTitle = list[oldChapter].title || oldTitle;
+      }
+    } catch (_) { /* 读不到旧目录就退回按比例对齐 */ }
 
     UI.job(t('detail.switchingToc'), 30);
     let chapters = [];
+    let detail = null;
     let tocErr = '';
     try {
-      const toc = await tocOf(src, r.link);
-      chapters = toc.chapters || [];
-      tocErr = toc.error || '';
+      const r0 = await window.folio.sourceDetailToc(src, r.link);
+      if (r0 && r0.ok && r0.data) {
+        chapters = r0.data.chapters || [];
+        detail = r0.data.detail || null;
+        tocErr = r0.data.tocErr || '';
+      } else {
+        tocErr = (r0 && r0.error) || '';
+      }
     } catch (e) {
       tocErr = e.message || String(e);
     }
@@ -1274,10 +1298,23 @@
     /* 换源后目录拿不到也别拦着 —— 至少把指向换过去，用户可以稍后补 */
     let newIndex = 0;
     if (chapters.length) {
-      newIndex = matchChapterIndex(chapters, oldChapter, oldTitle, Number(b.chapters) || 0);
+      newIndex = matchChapterIndex(chapters, oldChapter, oldTitle, oldTotal);
     }
 
-    S.upsertBook({
+    /*
+     * v1.18.1（#3）：把新源目录整体写进 books/<id>.json，正文先留空，
+     * 阅读器翻到哪章按需抓哪章。这样"来源书源"和阅读器目录始终一致。
+     */
+    if (chapters.length) {
+      try { await window.folio.saveBookToc({ bookId: id, chapters }); } catch (_) {}
+    }
+
+    /*
+     * 新源详情页给出的书名 / 作者 / 简介 / 封面一并更新（书名与作者只在
+     * 原条目缺失时补，避免站点把书名写成"xxx最新章节"反而盖掉正确书名）。
+     */
+    const d = detail || {};
+    const patch = {
       id,
       sourceId: src.id,
       sourceName: src.name,
@@ -1289,7 +1326,13 @@
       switchedAt: Date.now(),
       /* 换源后旧的正文缓存已经对不上新目录了，标记一下让阅读器重新抓 */
       textStale: true,
-    });
+      tocOrderFixed: false,
+    };
+    if (!b.title && d.name) patch.title = d.name;
+    if (!b.author && d.author) patch.author = d.author;
+    /* 简介以新源为准（新源信息更新），拿不到就保留旧值；封面不动避免跨域图挂掉 */
+    if (d.intro) patch.intro = d.intro;
+    S.upsertBook(patch);
 
     LIB.render();
     LIB.renderDetail();

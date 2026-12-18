@@ -11,6 +11,20 @@
     failed: [],
   };
 
+  /*
+   * v1.18.1（#1）：登录面板挂在书源行下方后就成了 #srcList 的子节点，
+   * 而 SRC.render() 会重写 list.innerHTML —— 面板会被一起冲掉，
+   * 此后 $('#srcPanelLogin') 再也取不到。这里留一份元素引用，
+   * 列表重建后靠它把面板重新挂回去。
+   */
+  let loginPanelEl = null;
+  function loginPanel() {
+    if (loginPanelEl && loginPanelEl.isConnected) return loginPanelEl;
+    const cur = $('#srcPanelLogin');
+    if (cur) loginPanelEl = cur;
+    return loginPanelEl;
+  }
+
   /** 一级 / 二级目录切换；书源模块重进时保持用户上次所在层级 */
   function showPane(which) {
     SRC.pane = which === 'list' ? 'list' : 'hub';
@@ -321,6 +335,12 @@
     const cntSrc = $('#cntSrc');
     if (cntSrc) cntSrc.textContent = arr.length;
 
+    /*
+     * v1.18.1（#1）：下面要重写 list.innerHTML。如果登录面板此刻还挂在
+     * 列表里，冲突之前先把引用攥在手里，重建后再由 placeLoginPanel 挂回去。
+     */
+    if (!loginPanelEl) loginPanelEl = $('#srcPanelLogin');
+
     if (!arr.length) {
       list.innerHTML = `<div class="empty" style="padding:34px 20px">
         <div class="art" style="width:56px;height:56px;border-radius:16px">${ICON.globe}</div>
@@ -361,8 +381,35 @@
      * v1.11.0（#3）：搜索范围下拉随「搜索书籍」框一起移除。
      * 这里原先往 #srcSearchScope 灌启用中的书源列表，节点没了就只剩空转。
      */
+    /*
+     * v1.18.1（#1）：登录面板跟随当前登录书源行下方。
+     * 列表重建后原来挂在行后面的面板会被 innerHTML 冲掉，这里重新挂一次。
+     */
+    placeLoginPanel();
     updateDelBtn();
   };
+
+  /**
+   * v1.18.1（#1）：把登录面板挂到当前登录书源行（.src-row[data-sid]）的正下方；
+   * 没有正在登录的书源、或该行被过滤掉时，放回 #srcList 之后并收起。
+   */
+  function placeLoginPanel() {
+    const panel = loginPanel();
+    const list = $('#srcList');
+    if (!panel || !list) return;
+    const row = SRC.loginId
+      ? list.querySelector('.src-row[data-sid="' + String(SRC.loginId).replace(/"/g, '\\"') + '"]')
+      : null;
+    if (row && row.parentNode === list) {
+      if (row.nextSibling !== panel) row.insertAdjacentElement('afterend', panel);
+      return;
+    }
+    /* 行不在当前列表里：面板回到列表后面，并收起，避免挂在错误的行下面 */
+    if (panel.parentNode !== list.parentNode || panel.previousSibling !== list) {
+      if (list.parentNode) list.parentNode.insertBefore(panel, list.nextSibling);
+    }
+    if (SRC.loginId) panel.classList.remove('on');
+  }
 
   function updateDelBtn() {
     const picked = sources().filter((s) => s.checked);
@@ -441,10 +488,32 @@
 
   function doImport(list) {
     const byKey = new Map(sources().map((s) => [s.name + '|' + s.url, s]));
+    /*
+     * v1.18.1（#2）：同 URL 不同名也算同一个源 —— 书源改过 display name
+     * （例如旧库里是「大灰狼聚合5.11.14」、新文件里带 emoji 前缀）时，
+     * 按 name+url 判重会把它当成新源，旧条目依旧缺 jsLib，登录还是报
+     * host is not defined。补一个按 url 的索引，专门用来补 jsLib / loginUi。
+     */
+    const byUrl = new Map();
+    for (const s of sources()) {
+      const u = String(s.url || '');
+      if (u && !byUrl.has(u)) byUrl.set(u, s);
+    }
     let added = 0, dup = 0, healed = 0;
     for (const s of list) {
       const key = s.name + '|' + s.url;
-      const old = byKey.get(key);
+      let old = byKey.get(key);
+      if (!old) {
+        /*
+         * URL 相同但名字不同：若旧条目缺 jsLib / login.ui 而新文件有，
+         * 走「补齐」分支；否则仍按新源处理（两个不同名字的书源可以共存）。
+         */
+        const sameUrl = byUrl.get(String(s.url || ''));
+        if (sameUrl && ((!sameUrl.jsLib && s.jsLib)
+          || ((!sameUrl.login || !sameUrl.login.ui) && s.login && s.login.ui))) {
+          old = sameUrl;
+        }
+      }
       if (old) {
         /* v1.7.1：已存在但规则是空的书源要「补规则」，而不是简单跳过。
            1.7.0 导入时把顶层 searchUrl 丢了，这些书源在库里就是 search.url 为空，
@@ -954,12 +1023,31 @@
           UI.toast(authed ? t('src.verifyOk') : t('src.verifyNoAuth'), authed ? '' : 'err');
           SRC.render();
         } else {
-          if (st) st.textContent = '';
-          if (msg) {
-            msg.classList.remove('hide');
-            msg.textContent = (d && d.reason) || r.error || '—';
+          /*
+           * v1.18.1（#2）：登录脚本因缺少公共函数库（jsLib）而加载失败时，
+           * 不再只甩一句「host is not defined」，给出可操作的中文原因，
+           * 并把这条提示存到书源上，重开面板仍能看到。
+           */
+          const why = (d && d.reason) || r.error || '—';
+          const needLib = !!(d && d.needsJsLib);
+          if (needLib) {
+            s.auth = {
+              loggedIn: false,
+              cookie: (s.auth && s.auth.cookie) || '',
+              token: (s.auth && s.auth.token) || '',
+              mode: 'account',
+              user: mode === 'account' ? cred.username : '',
+              reason: why,
+              messages: Array.isArray(d && d.messages) ? d.messages.slice(-6) : [],
+              needsJsLib: true,
+              missingIdent: (d && d.missingIdent) || '',
+              at: Date.now(),
+            };
+            S.saveNow();
           }
-          UI.toast(t('src.verifyFail', { msg: (d && d.reason) || r.error || '—' }), 'err');
+          if (st) st.textContent = needLib ? t('src.needJsLibShort') : '';
+          showLoginMsg(msg, why, needLib);
+          UI.toast(needLib ? t('src.needJsLibShort') : t('src.verifyFail', { msg: why }), 'err');
         }
       });
     }
@@ -1088,12 +1176,31 @@
     UI.toast(t('src.verifyCleaned', { n: removed }));
   }
 
+  /**
+   * v1.18.1（#2）：登录面板的提示区。缺 jsLib 时除了原因，再给一个
+   * 「重新导入书源补齐」的按钮，点了直接跳「导入新书源」。
+   */
+  function showLoginMsg(msg, text, needLib) {
+    if (!msg) return;
+    msg.classList.remove('hide');
+    msg.textContent = text || '';
+    if (!needLib) return;
+    const btn = el('button', 'btn sm ghost', t('src.needJsLibBtn'));
+    btn.style.marginTop = '8px';
+    btn.addEventListener('click', () => {
+      if (window.TOOLS && TOOLS.showPanel) TOOLS.showPanel('new');
+      else if (window.App) App.goto('sources');
+    });
+    msg.appendChild(document.createElement('br'));
+    msg.appendChild(btn);
+  }
+
   /** 打开某个书源的登录面板 */
   function openLogin(id) {
     const s = sources().find((x) => x.id === id);
     if (!s) return;
     SRC.loginId = id;
-    const panel = $('#srcPanelLogin');
+    const panel = loginPanel();
     const name = $('#loginSrcName');
     if (name) name.textContent = t('src.loginTitle') + ' · ' + s.name;
     const st = $('#loginState');
@@ -1140,20 +1247,26 @@
     const msg = $('#loginMsg');
     if (msg) {
       const reason = (s.auth && !authed && s.auth.reason) || '';
-      msg.classList.toggle('hide', !reason);
-      msg.textContent = reason;
+      msg.textContent = '';
+      if (reason) showLoginMsg(msg, reason, !!(s.auth && s.auth.needsJsLib));
+      else msg.classList.add('hide');
     }
 
     const lo = $('#loginLogout');
     if (lo) lo.style.display = authed ? '' : 'none';
+    if (!panel) return;
+    /* v1.18.1（#1）：先把面板挪到当前书源行下方，再展开并滚动到位 */
+    placeLoginPanel();
     panel.classList.add('on');
     panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function closeLogin() {
     SRC.loginId = null;
-    const panel = $('#srcPanelLogin');
+    const panel = loginPanel();
     if (panel) panel.classList.remove('on');
+    /* v1.18.1（#1）：收起后把面板放回 #srcList 之后，保持原 DOM 结构 */
+    placeLoginPanel();
   }
 
   /* ==========================================================================

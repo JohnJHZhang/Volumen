@@ -258,6 +258,9 @@
       'src.downloaded': '已加入书架：{name}', 'src.selectFirst': '请先勾选至少一个书源',
       'src.dup': '该书源已存在，已跳过', 'src.imported': '已导入 {n} 个书源',
       'src.healed': '已补齐 {n} 个书源的搜索规则',
+      /* v1.18.1（#2）：登录脚本缺公共函数库 jsLib 时的引导 */
+      'src.needJsLibShort': '该登录脚本缺少公共函数库（jsLib），请重新导入同一份书源文件补齐',
+      'src.needJsLibBtn': '重新导入书源补齐',
       'src.ruleNoUrl': '缺搜索地址', 'src.ruleNoUrlTip': '书源未提供 searchUrl，无法搜索：请检查书源是否把搜索地址写在了 search/ruleSearch 里',
       'src.ruleNoList': '缺列表规则', 'src.ruleNoListTip': '书源未提供 ruleSearch.bookList，无法定位结果条目',
       'src.ruleNone': '无搜索规则', 'src.ruleNoneTip': '该书源没有搜索配置，导入后无法在线检索',
@@ -272,6 +275,8 @@
       'reader.eyeCare': '护眼', 'reader.normal': '常规', 'reader.night': '夜间',
       'reader.sepia': '米黄', 'reader.green': '豆绿', 'reader.progress': '{p}%',
       'reader.chapterN': '第 {n} 章', 'reader.noChapter': '本文件没有章节结构，已整篇展示。',
+      /* v1.18.1（#3）：换源后按需抓取新源正文失败时的提示 */
+      'reader.fetchFail': '正文抓取失败：{msg}',
       'src.group.sources': '书源', 'src.group.export': '导出', 'src.group.tools': '工具',
       'src.back': '返回', 'src.unnamed': '未命名书源',
       'src.export.sources': '导出书源', 'src.export.sourcesDesc': '把已导入书源导出为 JSON 备份',
@@ -881,6 +886,9 @@
       'src.downloaded': '已加入書架：{name}', 'src.selectFirst': '請先勾選至少一個書源',
       'src.dup': '該書源已存在，已略過', 'src.imported': '已匯入 {n} 個書源',
       'src.healed': '已補齊 {n} 個書源的搜尋規則',
+      /* v1.18.1（#2）：登入腳本缺公共函式庫 jsLib 時的引導 */
+      'src.needJsLibShort': '此登入腳本缺少公共函式庫（jsLib），請重新匯入同一份書源檔案補齊',
+      'src.needJsLibBtn': '重新匯入書源補齊',
       'src.ruleNoUrl': '缺搜尋位址', 'src.ruleNoUrlTip': '書源未提供 searchUrl，無法搜尋：請檢查書源是否把搜尋位址寫在 search/ruleSearch 裡',
       'src.ruleNoList': '缺列表規則', 'src.ruleNoListTip': '書源未提供 ruleSearch.bookList，無法定位結果條目',
       'src.ruleNone': '無搜尋規則', 'src.ruleNoneTip': '該書源沒有搜尋設定，匯入後無法線上檢索',
@@ -895,6 +903,8 @@
       'reader.eyeCare': '護眼', 'reader.normal': '一般', 'reader.night': '夜間',
       'reader.sepia': '米黃', 'reader.green': '豆綠', 'reader.progress': '{p}%',
       'reader.chapterN': '第 {n} 章', 'reader.noChapter': '此檔案沒有章節結構，已整篇顯示。',
+      /* v1.18.1（#3）：換源後按需擷取新源正文失敗時的提示 */
+      'reader.fetchFail': '正文擷取失敗：{msg}',
       'src.group.sources': '書源', 'src.group.export': '匯出', 'src.group.tools': '工具',
       'src.back': '返回', 'src.unnamed': '未命名書源',
       'src.export.sources': '匯出書源', 'src.export.sourcesDesc': '把已匯入書源匯出為 JSON 備份',
@@ -1506,6 +1516,9 @@
       'src.downloaded': 'Added: {name}', 'src.selectFirst': 'Select at least one source first',
       'src.dup': 'Already imported, skipped', 'src.imported': 'Imported {n} sources',
       'src.healed': 'Restored search rules for {n} sources',
+      /* v1.18.1（#2）：guide when the login script lacks the shared jsLib */
+      'src.needJsLibShort': 'This login script lacks its shared function library (jsLib). Re-import the same source file to restore it.',
+      'src.needJsLibBtn': 'Re-import source file',
       'src.ruleNoUrl': 'No search URL', 'src.ruleNoUrlTip': 'This source has no searchUrl, so it cannot search. Check whether the search address is set under search/ruleSearch.',
       'src.ruleNoList': 'No list rule', 'src.ruleNoListTip': 'This source has no ruleSearch.bookList, so result items cannot be located.',
       'src.ruleNone': 'No search rule', 'src.ruleNoneTip': 'This source has no search configuration and cannot search online.',
@@ -1520,6 +1533,8 @@
       'reader.eyeCare': 'Eye care', 'reader.normal': 'Plain', 'reader.night': 'Night',
       'reader.sepia': 'Sepia', 'reader.green': 'Sage', 'reader.progress': '{p}%',
       'reader.chapterN': 'Chapter {n}', 'reader.noChapter': 'No chapter structure — showing the full text.',
+      /* v1.18.1（#3）：shown when fetching the new source’s chapter text fails */
+      'reader.fetchFail': 'Failed to fetch the chapter text: {msg}',
       'src.group.sources': 'Sources', 'src.group.export': 'Export', 'src.group.tools': 'Tools',
       'src.back': 'Back', 'src.unnamed': 'Untitled source',
       'src.export.sources': 'Export sources', 'src.export.sourcesDesc': 'Save imported sources as a JSON backup',
@@ -2135,6 +2150,9 @@
       'src.downloaded': '추가됨: {name}', 'src.selectFirst': '먼저 소스를 하나 이상 선택하세요',
       'src.dup': '이미 가져온 소스라 건너뜁니다', 'src.imported': '소스 {n}개를 가져왔습니다',
       'src.healed': '소스 {n}개의 검색 규칙을 복구했습니다',
+      /* v1.18.1（#2）: 로그인 스크립트에 공용 함수 라이브러리(jsLib)가 없을 때 안내 */
+      'src.needJsLibShort': '이 로그인 스크립트에는 공용 함수 라이브러리(jsLib)가 없습니다. 같은 소스 파일을 다시 가져와 채워 주세요.',
+      'src.needJsLibBtn': '소스 파일 다시 가져오기',
       'src.ruleNoUrl': '검색 주소 없음', 'src.ruleNoUrlTip': '소스에 searchUrl이 없어 검색할 수 없습니다. 검색 주소가 search/ruleSearch 안에 있는지 확인하세요.',
       'src.ruleNoList': '목록 규칙 없음', 'src.ruleNoListTip': '소스에 ruleSearch.bookList가 없어 결과 항목을 찾을 수 없습니다.',
       'src.ruleNone': '검색 규칙 없음', 'src.ruleNoneTip': '이 소스에는 검색 설정이 없어 온라인 검색을 할 수 없습니다.',
@@ -2149,6 +2167,8 @@
       'reader.eyeCare': '눈 보호', 'reader.normal': '기본', 'reader.night': '야간',
       'reader.sepia': '세피아', 'reader.green': '연녹색', 'reader.progress': '{p}%',
       'reader.chapterN': '제 {n} 장', 'reader.noChapter': '장 구조가 없어 전체 본문을 표시합니다.',
+      /* v1.18.1（#3）: 소스 전환 후 새 소스 본문을 가져오지 못했을 때 */
+      'reader.fetchFail': '본문을 가져오지 못했습니다: {msg}',
       'src.group.sources': '책 소스', 'src.group.export': '내보내기', 'src.group.tools': '도구',
       'src.back': '뒤로', 'src.unnamed': '이름 없는 소스',
       'src.export.sources': '책 소스 내보내기', 'src.export.sourcesDesc': '가져온 책 소스를 JSON 백업으로 저장',
@@ -2764,6 +2784,9 @@
       'src.downloaded': '追加しました: {name}', 'src.selectFirst': '書源を 1 つ以上選択してください',
       'src.dup': '既に読み込み済みのためスキップしました', 'src.imported': '書源 {n} 件を読み込みました',
       'src.healed': '書源 {n} 件の検索ルールを復元しました',
+      /* v1.18.1（#2）：ログインスクリプトに共通関数ライブラリ（jsLib）が無い場合の案内 */
+      'src.needJsLibShort': 'このログインスクリプトには共通関数ライブラリ（jsLib）がありません。同じ書源ファイルを再取り込みして補ってください。',
+      'src.needJsLibBtn': '書源ファイルを再取り込み',
       'src.ruleNoUrl': '検索 URL なし', 'src.ruleNoUrlTip': '書源に searchUrl がないため検索できません。検索 URL が search/ruleSearch 内にあるか確認してください。',
       'src.ruleNoList': 'リストルールなし', 'src.ruleNoListTip': '書源に ruleSearch.bookList がないため結果項目を特定できません。',
       'src.ruleNone': '検索ルールなし', 'src.ruleNoneTip': 'この書源には検索設定がないため、オンライン検索できません。',
@@ -2778,6 +2801,8 @@
       'reader.eyeCare': '目にやさしい', 'reader.normal': '標準', 'reader.night': '夜間',
       'reader.sepia': 'セピア', 'reader.green': '若草', 'reader.progress': '{p}%',
       'reader.chapterN': '第 {n} 章', 'reader.noChapter': '章構成がないため全文を表示しています。',
+      /* v1.18.1（#3）：書源切り替え後に新書源の本文を取得できなかったときの表示 */
+      'reader.fetchFail': '本文を取得できませんでした: {msg}',
       'src.group.sources': '書源', 'src.group.export': 'エクスポート', 'src.group.tools': 'ツール',
       'src.back': '戻る', 'src.unnamed': '名称未設定の書源',
       'src.export.sources': '書源を書き出す', 'src.export.sourcesDesc': '取り込んだ書源を JSON でバックアップ',

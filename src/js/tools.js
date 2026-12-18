@@ -845,11 +845,25 @@
 
     if (!S.state.index.sources) S.state.index.sources = [];
     const byKey = new Map(S.state.index.sources.map((s) => [s.name + '|' + s.url, s]));
-    let added = 0; let dup = 0;
+    let added = 0; let dup = 0; let healed = 0;
     for (const s of incoming) {
       if (!s || !s.name || !s.url) continue;
       const key = s.name + '|' + s.url;
-      if (byKey.has(key)) { dup++; continue; }
+      if (byKey.has(key)) {
+        /*
+         * v1.18.1（#2）：本地旧条目缺 jsLib / login.ui，而坚果云上的这份有，
+         * 就补上（只补缺的，不覆盖本地已有规则），否则登录脚本还是缺 host。
+         */
+        const old = byKey.get(key);
+        let patched = false;
+        if (!old.jsLib && s.jsLib) { old.jsLib = s.jsLib; patched = true; }
+        if ((!old.login || !old.login.ui) && s.login && s.login.ui) {
+          old.login = Object.assign({}, old.login || {}, { ui: s.login.ui });
+          patched = true;
+        }
+        if (patched) healed++; else dup++;
+        continue;
+      }
       const row = Object.assign({}, s, {
         id: s.id || ('src-jg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
         addedAt: s.addedAt || Date.now(),
@@ -859,10 +873,11 @@
       added++;
     }
     S.saveNow();
-    if (added && SRC.clearOnlineCache) SRC.clearOnlineCache();
+    if ((added || healed) && SRC.clearOnlineCache) SRC.clearOnlineCache();
     try { SRC.render(); } catch (_) {}
     try { App.refreshCounts(); } catch (_) {}
     if (added) UI.toast(t('src.jg.merged', { n: added, dup }));
+    else if (healed) UI.toast(t('src.healed', { n: healed }));
     else UI.toast(t('src.jg.allDup', { n: dup }), 'warn');
     renderJianguo();
   }
