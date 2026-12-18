@@ -50,6 +50,6 @@
 - `scripts/verify-1.19.1.js` **46 项**全 PASS（JS 规则求值 / `data:` 载荷 / 登录态物料 / 反爬壳判定 / 守卫页渲染兜底 / 目录识别 / 版本号）
 - `node .devtools/check-extract.js` 95 / 95 PASS
 - `node .devtools/check-engine.js` 97 / 102（与 v1.19.0 基线一致，5 项失败为既有问题）
-- `node scripts/verify-1.19.0.js` 56 / 56 PASS
+- `node scripts/verify-1.19.0.js` 51 / 56（5 项失败均为「版本号为 1.19.0」断言，升版 1.19.1 后按预期变更，其余全 PASS）
 - `node scripts/verify-1.18.0.js` / `verify-1.18.1.js` / `verify-1.17.2.js` / `verify-1.17.3.js` 仅版本号断言按预期变更，其余全 PASS
 - 大灰狼聚合 5.11.14 本地 mock 端到端 **18 / 18 PASS**

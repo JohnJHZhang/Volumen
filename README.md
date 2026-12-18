@@ -794,7 +794,7 @@ gh api -X PATCH repos/<owner>/<repo>/releases/assets/<id> -f name="Volumen-<vers
 | 3 | 修复 | 西瓜书屋 / 第一版主只回 39 字节守卫页 | maker 新增 `grabSmart`（HTTP 失败 / 过短 / 命中壳 → 渲染兜底），主进程 `maker.setEngine` 注入 `renderPage`；探测阶段需要渲染时在搜索 / 目录 / 正文规则末尾追加 `##{"webView":true}`（只追加一次） |
 | 4 | 修复 | 第一版主目录识别不完整 | `findTocLink` 跳过指向自身的链接 + 补「从头开始 / 完整目录」文案；`probeToc` 全部候选按章节特征打分择优；`verifyChain` 预览块阈值放宽为「链接页更多就采信」 |
 | 5 | 修复 | 导出规则 `##{...}` 选项段位置错乱 | `legadoize` 先摘 `##{"webView":true}`，转换完再补回串尾，不再导出 `@css:#content##{...}@html` |
-| 6 | 验证 | 回归与单测 | `scripts/verify-1.19.1.js` **46 项**全 PASS；`check-extract` 95/95；`check-engine` 97/102（与基线一致）；`verify-1.19.0.js` 56/56；大灰狼 mock e2e 18/18 |
+| 6 | 验证 | 回归与单测 | `scripts/verify-1.19.1.js` **46 项**全 PASS；`check-extract` 95/95；`check-engine` 97/102（与基线一致）；`verify-1.19.0.js` 51/56（5 项版本号断言按预期变更）；大灰狼 mock e2e 18/18 |
 
 ---
 
