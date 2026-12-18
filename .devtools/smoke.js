@@ -2995,8 +2995,223 @@ async function run(win) {
   log('v1.17.3 maker: 制作器面板（输入 / 生成 / 步骤区）都在',
     !mk1173.error && mk1173.hasSteps && mk1173.hasUrl && mk1173.hasGo,
     mk1173.error || `steps=${mk1173.hasSteps} url=${mk1173.hasUrl} go=${mk1173.hasGo}`);
-  log('v1.17.3 version: 侧栏版本号显示 v1.17.3',
-    !mk1173.error && mk1173.version === 'v1.17.3', mk1173.error || mk1173.version);
+  log('v1.17.3 version: 侧栏版本号显示 v1.18.0',
+    !mk1173.error && mk1173.version === 'v1.18.0', mk1173.error || mk1173.version);
+
+  /* ---------------- v1.18.0 书源批量操作 / 置顶 / 单源搜索 / 脚本登录 ---------------- */
+  const b1180 = await js(`(async () => {
+    const w = (ms) => new Promise(r => setTimeout(r, ms));
+    const out = {};
+    const saved = window.S.state.index.sources;
+    const mk = (id, name, enabled) => ({
+      id, name, url: 'https://' + id + '.test', enabled,
+      search: { url: '/s?q={{key}}', list: '.x', name: 'a@text' },
+    });
+    window.S.state.index.sources = [mk('b1', '批量甲', true), mk('b2', '批量乙', false), mk('b3', '批量丙', true)];
+    window.App.goto('sources'); await w(220);
+    window.SRC.showPane('list'); window.SRC.render(); await w(160);
+
+    const rows = () => Array.from(document.querySelectorAll('#srcList .src-row'));
+    const rowOf = (id) => document.querySelector('#srcList .src-row[data-sid="' + id + '"]');
+    const src = (id) => window.S.state.index.sources.find(s => s.id === id);
+
+    /* 勾选甲（启用）与乙（停用）→ 批量启用 / 批量停用都该出现 */
+    rowOf('b1').querySelector('[data-ck]').click();
+    rowOf('b2').querySelector('[data-ck]').click();
+    await w(80);
+    out.enableShown = !document.getElementById('srcEnableSelected').classList.contains('hide');
+    out.disableShown = !document.getElementById('srcDisableSelected').classList.contains('hide');
+    out.pinShown = !document.getElementById('srcPinSelected').classList.contains('hide');
+    out.enableText = document.getElementById('srcEnableSelected').textContent;
+    document.getElementById('srcEnableSelected').click(); await w(140);
+    out.enabledAfterBatch = window.S.state.index.sources.filter(s => s.enabled !== false).length;
+    /* 三个都启用了 → 「批量启用」应自动收起（没有可启用的），「批量停用」仍在 */
+    out.enableHiddenAfter = document.getElementById('srcEnableSelected').classList.contains('hide');
+    document.getElementById('srcDisableSelected').click(); await w(140);
+    out.disabledAfterBatch = window.S.state.index.sources.filter(s => s.enabled === false).length;
+    /* 恢复启用，准备测置顶 */
+    window.SRC.sources().forEach(s => { s.enabled = true; s.checked = false; });
+    window.SRC.render(); await w(120);
+
+    /* 行内置顶：点丙的图钉 → 丙排到最前，带 pinned class 与「置顶」chip */
+    rowOf('b3').querySelector('[data-pin]').click(); await w(140);
+    out.pinnedFlag = src('b3').pinned === true;
+    out.pinFirst = rows().length ? rows()[0].dataset.sid : '';
+    out.pinnedRowClass = !!document.querySelector('#srcList .src-row.pinned');
+    out.pinnedChip = !!rowOf('b3').querySelector('.chip');
+    out.pinBtnOn = !!rowOf('b3').querySelector('.pin-btn.on');
+
+    /* 批量置顶：再选甲、乙 → 三个都置顶，置顶组整体排在未置顶之前 */
+    window.SRC.sources().forEach(s => { s.checked = true; });
+    window.SRC.render(); await w(100);
+    document.getElementById('srcPinSelected').click(); await w(140);
+    out.pinnedTotal = window.S.state.index.sources.filter(s => s.pinned).length;
+    const order = rows().map(r => r.dataset.sid);
+    out.pinOrder = order.join(',');
+    out.pinOrderOk = order.indexOf('b3') < 3;
+
+    /* 落盘校验：saveNow 后重新 load，pinned / pinnedAt 仍在 */
+    await window.S.saveNow();
+    await window.S.load(); await w(120);
+    const p3 = window.S.state.index.sources.find(s => s.id === 'b3');
+    out.persistedPin = !!(p3 && p3.pinned === true && typeof p3.pinnedAt === 'number');
+    window.SRC.render(); await w(100);
+
+    /* 取消置顶：勾选全部已置顶 → 取消置顶按钮出现 → 点掉 */
+    window.SRC.sources().forEach(s => { s.checked = true; });
+    window.SRC.render(); await w(100);
+    out.unpinShown = !document.getElementById('srcUnpinSelected').classList.contains('hide');
+    document.getElementById('srcUnpinSelected').click(); await w(140);
+    out.pinnedAfterUnpin = window.S.state.index.sources.filter(s => s.pinned).length;
+    window.SRC.sources().forEach(s => { s.checked = false; });
+    window.SRC.render(); await w(100);
+
+    /* ---- 搜索模块单书源下拉 ---- */
+    /* 重新置顶一个源，验证下拉里置顶项带 ★ */
+    const b3r = window.S.state.index.sources.find(s => s.id === 'b3');
+    b3r.pinned = true; b3r.pinnedAt = Date.now();
+    window.App.goto('search'); await w(240);
+    window.SRC.clearOnline(); await w(120);
+    const sel = document.getElementById('osSource');
+    out.osOptions = sel ? sel.options.length : 0;
+    out.osAllLabel = sel && sel.options[0] ? sel.options[0].textContent : '';
+    out.osHasPinnedStar = sel ? Array.from(sel.options).some(o => /★/.test(o.textContent)) : false;
+    /* 选「批量甲」→ 设置落库、计数改成「仅搜…」 */
+    if (sel) { sel.value = 'b1'; sel.dispatchEvent(new Event('change')); }
+    await w(200);
+    out.onlineSourceSaved = window.S.state.settings.onlineSource === 'b1';
+    out.osCountText = (document.getElementById('osSrcCount') || {}).textContent || '';
+    out.onlineActive = window.SRC.onlineActivePool().map(s => s.id).join(',');
+
+    /* 真的只搜这一个源：桩住 searchMany，看实际传下去的 pool */
+    let seen = null;
+    window.SRC._searchMany = async (pool) => {
+      seen = pool.map(s => s.id);
+      return { ok: true, data: { items: [], failed: [], scanned: pool.length } };
+    };
+    await window.SRC.searchOnline('测试', { force: true });
+    out.singlePool = seen ? seen.join(',') : '';
+    window.SRC._searchMany = null;
+
+    /* 选中的源被停用 → 自动回退到「全部启用书源」 */
+    window.S.state.settings.onlineSource = 'b1';
+    window.S.state.index.sources.find(s => s.id === 'b1').enabled = false;
+    out.fallbackAll = window.SRC.onlineSourceId() === '';
+    window.S.state.index.sources.find(s => s.id === 'b1').enabled = true;
+    window.S.state.settings.onlineSource = '';
+    const inp = document.getElementById('searchInput');
+    if (inp) { inp.value = ''; }
+    window.S.state.query = '';
+    window.SRC.clearOnline(); await w(100);
+
+    /* ---- 脚本登录（Legado loginUrl 为 JS） ---- */
+    const scriptSrc = {
+      id: 'sc1', name: '脚本源', url: '大灰狼测试源', enabled: true,
+      login: {
+        url: 'function login(flag){ result["密钥"]="tok-xyz"; source.putLoginInfo(JSON.stringify(result)); java.toast("\\\\n\\\\n✅️登录成功"); } function checkStatus(){ if(!source.getLoginInfoMap()["密钥"]) java.toast("\\\\n\\\\n❌️未登录"); }',
+        ui: JSON.stringify([{ name: '邮箱', type: 'text' }, { name: '密码', type: 'password' }, { name: '登录', type: 'button', action: 'login(true)' }]),
+      },
+    };
+    out.isScript = window.SRC.isScriptLogin(scriptSrc);
+    out.isPlainUrl = window.SRC.isScriptLogin({ login: { url: 'https://a.test/login' } });
+    const r1 = await window.folio.loginSource(scriptSrc, { mode: 'account', username: 'u@test.com', password: 'p' });
+    const d1 = (r1 && r1.data) || {};
+    out.scriptLoggedIn = d1.loggedIn === true;
+    out.scriptToken = d1.token || '';
+    out.scriptMode = d1.mode || '';
+    out.scriptFields = (d1.fields || []).map(f => f.name).join('/');
+
+    /* 失败路径：服务端原话要原样带回（而不是笼统的「登录失败」） */
+    const failSrc = JSON.parse(JSON.stringify(scriptSrc));
+    failSrc.id = 'sc2';
+    failSrc.login.url = 'function login(flag){ java.toast("\\\\n\\\\n💔登录校验失败！请检查密码是否正确"); }';
+    const r2 = await window.folio.loginSource(failSrc, { mode: 'account', username: 'u@test.com', password: 'bad' });
+    const d2 = (r2 && r2.data) || {};
+    out.failLoggedIn = d2.loggedIn === true;
+    out.failReason = d2.reason || '';
+
+    /* 脚本登录源用 cookie 模式 → 引导改用账号密码 */
+    const r3 = await window.folio.loginSource(scriptSrc, { mode: 'cookie', cookie: 'a=b' });
+    out.cookieNeedsAccount = !!((r3 && r3.data) || {}).needsAccount;
+
+    /* 登录面板：脚本源隐藏 Cookie/账号切换、按 loginUi 字段名给占位符、展示上次失败原话 */
+    scriptSrc.auth = { loggedIn: false, mode: 'account', reason: d2.reason, at: Date.now() };
+    window.S.state.index.sources = [scriptSrc];
+    window.App.goto('sources'); await w(200);
+    window.SRC.showPane('list'); window.SRC.render(); await w(140);
+    rowOf('sc1').querySelector('[data-login]').click(); await w(200);
+    const panel = document.getElementById('srcPanelLogin');
+    out.panelOpen = !!(panel && panel.classList.contains('on'));
+    out.modeSegHidden = document.getElementById('loginModeSeg').classList.contains('hide');
+    out.userPh = (document.getElementById('loginUser') || {}).placeholder || '';
+    out.passPh = (document.getElementById('loginPass') || {}).placeholder || '';
+    const lm = document.getElementById('loginMsg');
+    out.loginMsgShown = !!(lm && !lm.classList.contains('hide'));
+    out.loginMsgText = (lm && lm.textContent) || '';
+
+    /* 还原 */
+    window.S.state.index.sources = saved;
+    await window.S.saveNow();
+    window.App.goto('library'); await w(160);
+    return out;
+  })()`);
+
+  log('v1.18.0 batch: 勾选后批量启用 / 批量停用按钮按需出现',
+    !b1180.error && b1180.enableShown && b1180.disableShown && b1180.pinShown,
+    b1180.error || `enable=${b1180.enableShown} disable=${b1180.disableShown} pin=${b1180.pinShown} text="${b1180.enableText}"`);
+  log('v1.18.0 batch: 批量启用 / 停用真的改了 enabled 并落盘',
+    !b1180.error && b1180.enabledAfterBatch === 3 && b1180.enableHiddenAfter && b1180.disabledAfterBatch === 2,
+    b1180.error || `enabled=${b1180.enabledAfterBatch} hidden=${b1180.enableHiddenAfter} disabled=${b1180.disabledAfterBatch}`);
+  log('v1.18.0 pin: 行内置顶把书源排到最前并带置顶标记',
+    !b1180.error && b1180.pinnedFlag && b1180.pinFirst === 'b3' && b1180.pinnedRowClass && b1180.pinnedChip && b1180.pinBtnOn,
+    b1180.error || `flag=${b1180.pinnedFlag} first=${b1180.pinFirst} cls=${b1180.pinnedRowClass} chip=${b1180.pinnedChip} on=${b1180.pinBtnOn}`);
+  log('v1.18.0 pin: 批量置顶 + 置顶组整体排在前面',
+    !b1180.error && b1180.pinnedTotal === 3 && b1180.pinOrderOk,
+    b1180.error || `total=${b1180.pinnedTotal} order=${b1180.pinOrder}`);
+  log('v1.18.0 pin: pinned / pinnedAt 随索引落盘，重读仍在',
+    !b1180.error && b1180.persistedPin, b1180.error || 'persisted=' + b1180.persistedPin);
+  log('v1.18.0 pin: 批量取消置顶清掉 pinned',
+    !b1180.error && b1180.unpinShown && b1180.pinnedAfterUnpin === 0,
+    b1180.error || `shown=${b1180.unpinShown} left=${b1180.pinnedAfterUnpin}`);
+  log('v1.18.0 online source: 下拉含「全部 + 每个启用源」且置顶带 ★',
+    !b1180.error && b1180.osOptions === 4 && /全部/.test(b1180.osAllLabel || '') && b1180.osHasPinnedStar,
+    b1180.error || `options=${b1180.osOptions} all="${b1180.osAllLabel}" star=${b1180.osHasPinnedStar}`);
+  log('v1.18.0 online source: 选中单源后落库、计数与生效池都收窄到该源',
+    !b1180.error && b1180.onlineSourceSaved && b1180.onlineActive === 'b1' && /批量甲/.test(b1180.osCountText || '') && b1180.singlePool === 'b1',
+    b1180.error || `saved=${b1180.onlineSourceSaved} active=${b1180.onlineActive} count="${b1180.osCountText}" pool=${b1180.singlePool}`);
+  log('v1.18.0 online source: 选中的源被停用后自动回退到全部启用源',
+    !b1180.error && b1180.fallbackAll === true, b1180.error || 'fallback=' + b1180.fallbackAll);
+  log('v1.18.0 login: 识别脚本登录，真跑脚本拿到 token / 登录态',
+    !b1180.error && b1180.isScript === true && b1180.isPlainUrl === false &&
+    b1180.scriptLoggedIn && b1180.scriptToken === 'tok-xyz' && b1180.scriptMode === 'script' &&
+    b1180.scriptFields === '邮箱/密码/登录',
+    b1180.error || `script=${b1180.isScript} url=${b1180.isPlainUrl} in=${b1180.scriptLoggedIn} tok=${b1180.scriptToken} mode=${b1180.scriptMode} fields=${b1180.scriptFields}`);
+  log('v1.18.0 login: 登录失败把服务端原话原样带回',
+    !b1180.error && b1180.failLoggedIn === false && /登录校验失败！请检查密码是否正确/.test(b1180.failReason || ''),
+    b1180.error || `loggedIn=${b1180.failLoggedIn} reason="${b1180.failReason}"`);
+  log('v1.18.0 login: 脚本源用 cookie 模式会被引导到账号密码',
+    !b1180.error && b1180.cookieNeedsAccount === true, b1180.error || 'needsAccount=' + b1180.cookieNeedsAccount);
+  log('v1.18.0 login panel: 脚本源隐藏模式切换、按 loginUi 字段名给占位符、展示失败原话',
+    !b1180.error && b1180.panelOpen && b1180.modeSegHidden &&
+    /邮箱/.test(b1180.userPh || '') && /密码/.test(b1180.passPh || '') &&
+    b1180.loginMsgShown && /登录校验失败/.test(b1180.loginMsgText || ''),
+    b1180.error || `open=${b1180.panelOpen} segHidden=${b1180.modeSegHidden} u="${b1180.userPh}" p="${b1180.passPh}" msg="${b1180.loginMsgText}"`);
+
+  const v1180Keys = await js(`(() => {
+    const D = window.I18N.DICT;
+    const need = ['src.enableSelected','src.disableSelected','src.pinSelected','src.unpinSelected',
+      'src.pin','src.unpin','src.pinned','src.pinnedBatch','src.loginFieldTip',
+      'search.onlineSource','search.onlineAllSources','search.onlineSrcSingle',
+      'search.onlineSingleTip','search.onlineAllTip'];
+    const out = {};
+    for (const k of ['zh-CN','zh-TW','en','ko','ja']) {
+      out[k] = need.filter(x => !D[k] || !D[k][x]);
+    }
+    return out;
+  })()`);
+  const v1180Bad = Object.keys(v1180Keys).filter((k) => v1180Keys[k].length);
+  log('v1.18.0 keys present in all 5 languages', v1180Bad.length === 0,
+    v1180Bad.length ? v1180Bad.map((k) => k + ':' + v1180Keys[k].slice(0, 3).join(',')).join(' | ') : 'all present');
 
   /* ---- v1.15.0 新增截图：#6 空态瘦身 / #3 净化规则 / #4 一键制作书源 ---- */
   await shot('24-search-empty-slim', `(async () => {

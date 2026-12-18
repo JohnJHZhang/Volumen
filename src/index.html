@@ -101,7 +101,7 @@
           <div class="au-line">
             <span class="au-copy">©</span><span class="au-id">JohnJHZhang</span>
             <!-- v1.14.0（#2）：有新版时这里变成可点的更新徽标 -->
-            <button class="au-ver" id="appVersion" title="">v1.17.3</button>
+            <button class="au-ver" id="appVersion" title="">v1.18.0</button>
           </div>
           <a class="au-link" id="auGithub" href="https://github.com/JohnJHZhang/Volumen" title="github.com/JohnJHZhang/Volumen">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
@@ -282,6 +282,15 @@
             <div class="switch on" id="osEnabled"></div>
             <span class="ol-lbl" data-i18n="search.online">书源在线搜索</span>
             <span class="chip" id="osSrcCount"></span>
+            <!--
+              v1.18.0（#3）：单书源选择下拉。
+              默认「全部启用书源」，选中某个书源后这一轮只打它一个 ——
+              书源多的时候不用再等几百个源跑完，也不会被别的源的结果淹没。
+            -->
+            <label class="os-src" title="搜索使用的书源">
+              <span data-i18n="search.onlineSource">书源</span>
+              <select class="select" id="osSource"></select>
+            </label>
             <!-- v1.7.0：精准 / 模糊 匹配 -->
             <div class="seg sm-seg" id="osModeSeg">
               <button data-mode="fuzzy" class="on" data-i18n="search.modeFuzzy">模糊</button>
@@ -877,6 +886,11 @@
             <p class="pane-tip" data-i18n="src.listOnlyManage">本页只管理已导入的书源。导入新书源请返回上一级，进入「导入新书源」。</p>
                   <div class="src-toolbar">
                     <div class="tb-spacer"></div>
+                    <!-- v1.18.0（#1）：批量启用 / 停用 / 置顶，跟着勾选数量出现 -->
+                    <button class="btn ghost sm hide" id="srcEnableSelected" data-i18n="src.enableSelected">批量启用</button>
+                    <button class="btn ghost sm hide" id="srcDisableSelected" data-i18n="src.disableSelected">批量停用</button>
+                    <button class="btn ghost sm hide" id="srcPinSelected" data-i18n="src.pinSelected">置顶所选</button>
+                    <button class="btn ghost sm hide" id="srcUnpinSelected" data-i18n="src.unpinSelected">取消置顶</button>
                     <button class="btn ghost sm hide" id="srcDelSelected" data-i18n="src.deleteSelected">删除所选</button>
                     <button class="btn ghost sm" id="srcSelectAll" data-i18n="src.selectAll">全选</button>
                   </div>
@@ -935,6 +949,8 @@
                       <button class="btn" id="loginLogout" data-i18n="src.logout">退出登录</button>
                       <button class="btn primary" id="loginVerify" data-i18n="src.loginSubmit">验证登录</button>
                     </div>
+                    <!-- v1.18.0（#2）：脚本登录的书源，服务端原话显示在这里 -->
+                    <div class="src-login-msg hide" id="loginMsg"></div>
                   </div>
   
                   <!--
@@ -1362,7 +1378,7 @@
                 <div class="about-card">
                   <div class="about-logo"><img src="../assets/logo-256.png" alt="竹卷 · Volumen"></div>
                   <div class="about-name">竹卷 · Volumen</div>
-                  <div class="about-ver" id="aboutVer">v1.17.3</div>
+                  <div class="about-ver" id="aboutVer">v1.18.0</div>
                   <div class="about-desc" data-i18n="set.privacy">所有书籍与设置均保存在本机，不上传任何数据。</div>
                   <div class="about-meta" id="aboutMeta"></div>
                 </div>

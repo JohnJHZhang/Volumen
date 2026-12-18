@@ -222,6 +222,24 @@
   }
 
   /**
+   * v1.18.0（#1）：置顶排序。
+   * 置顶项永远排在最前，置顶内部按「置顶时间倒序」（后置顶的在最上面）；
+   * 未置顶项保持原顺序 —— 用稳定排序，不改变用户已有的书源次序。
+   * 这条排序同时作用于书源列表与在线搜索的书源池，两处顺序一致。
+   */
+  function sortByPinned(list) {
+    const arr = (list || []).slice();
+    arr.sort((a, b) => {
+      const pa = !!(a && a.pinned), pb = !!(b && b.pinned);
+      if (pa !== pb) return pa ? -1 : 1;
+      if (pa && pb) return (Number(b.pinnedAt) || 0) - (Number(a.pinnedAt) || 0);
+      return 0;
+    });
+    return arr;
+  }
+  SRC.sortByPinned = sortByPinned;
+
+  /**
    * 书源可搜索性判定：必须同时有**搜索地址**和**列表规则**，缺一不可。
    * 只看 `Object.keys(search).length` 是不够的 —— 只写了字段规则（name/link）
    * 而没写 searchUrl 的书源，键数照样非零，导入后一搜索就报「缺少搜索地址」。
@@ -238,10 +256,59 @@
   }
   SRC.searchState = searchState;
 
+  /**
+   * v1.18.0（#2）：登录地址是不是一段 JS 脚本（Legado 的 loginUrl）。
+   * 与主进程 lib/legado-runtime.js 的 isScriptLogin 保持同一判据 ——
+   * 渲染层拿它决定「要不要把面板切到账号密码模式、要不要显示 loginUi 字段名」。
+   */
+  function isScriptLogin(s) {
+    const u = String((s && s.login && s.login.url) || '').trim();
+    if (!u) return false;
+    if (/^https?:\/\//i.test(u)) return false;
+    if (u.length > 200) return true;
+    return /\bfunction\s+[A-Za-z_$]/.test(u) || /\b(source|cookie|java)\./.test(u);
+  }
+  SRC.isScriptLogin = isScriptLogin;
+
+  /** 解析 loginUi（JSON 字符串或数组）→ 字段定义列表 */
+  function parseLoginUi(s) {
+    let raw = s && s.login ? s.login.ui : null;
+    if (!raw) raw = s && s.loginUi;
+    if (!raw) return [];
+    let arr = raw;
+    if (typeof raw === 'string') {
+      const str = raw.trim();
+      if (!str) return [];
+      try { arr = JSON.parse(str); } catch (_) { return []; }
+    }
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((x) => x && typeof x === 'object' && x.name)
+      .map((x) => ({
+        name: String(x.name),
+        type: String(x.type || 'text').toLowerCase(),
+        action: x.action ? String(x.action) : '',
+      }));
+  }
+  SRC.parseLoginUi = parseLoginUi;
+
+  /** 从 loginUi 里挑出账号 / 密码两个输入框 */
+  function pickCredFields(fields) {
+    const list = fields || [];
+    const inputs = list.filter((f) => f.type !== 'button');
+    const passField = inputs.find((f) => f.type === 'password')
+      || inputs.find((f) => /密码|password|pass|pwd/i.test(f.name)) || null;
+    const userField = inputs.find((f) => f !== passField && /邮箱|账号|帐号|用户名|手机|email|user|account|mail/i.test(f.name))
+      || inputs.find((f) => f !== passField) || null;
+    return { userField, passField };
+  }
+  SRC.pickCredFields = pickCredFields;
+
   SRC.render = function () {
     const list = $('#srcList');
     const arr = sources();
-    const shown = visibleSources();
+    /* v1.18.0（#1）：置顶项排最前 */
+    const shown = sortByPinned(visibleSources());
     const cntText = t('src.count', { n: arr.length }) +
       (arr.length ? ' · ' + t('src.enabledCount', { n: arr.filter((s) => s.enabled !== false).length }) : '');
     const cnt = $('#srcPaneCount');
@@ -271,15 +338,17 @@
           `<span class="chip warn" style="margin-left:6px;font-size:9.5px"
              title="${esc(st.tip)}">${esc(t(st.key))}</span>`;
         return `
-        <div class="src-row ${s.enabled === false ? 'off' : ''}" data-sid="${esc(s.id)}">
+        <div class="src-row ${s.enabled === false ? 'off' : ''}${s.pinned ? ' pinned' : ''}" data-sid="${esc(s.id)}">
           <div class="checkbox ${s.checked ? 'on' : ''}" data-ck="1">${ICON.check}</div>
           <div class="s-mid">
             <div class="s-name">${esc(s.name)}${ruleChip}
               ${authed ? `<span class="chip accent" style="margin-left:6px;font-size:9.5px">${esc(t('src.loggedIn'))}</span>` : ''}
+              ${s.pinned ? `<span class="chip accent" style="margin-left:6px;font-size:9.5px">${esc(t('src.pinned'))}</span>` : ''}
             </div>
             <div class="s-url">${esc(s.url)}</div>
           </div>
           <div class="switch ${s.enabled !== false ? 'on' : ''}" data-sw="1" title="${esc(t(s.enabled !== false ? 'src.enabled' : 'src.disabled'))}"></div>
+          <button class="icon-btn pin-btn ${s.pinned ? 'on' : ''}" data-pin="1" title="${esc(t(s.pinned ? 'src.unpin' : 'src.pin'))}">${ICON.pin || ICON.star || '★'}</button>
           <button class="btn sm ghost" data-login="1" title="${esc(t('src.login'))}">${esc(t(authed ? 'src.logout' : 'src.login'))}</button>
           <button class="btn sm ghost" data-probe="1">${esc(t('src.probe'))}</button>
           <button class="btn sm ghost" data-diag="1" title="${esc(t('src.diagTip'))}">${esc(t('src.diag'))}</button>
@@ -296,10 +365,31 @@
   };
 
   function updateDelBtn() {
-    const n = sources().filter((s) => s.checked).length;
+    const picked = sources().filter((s) => s.checked);
+    const n = picked.length;
     const btn = $('#srcDelSelected');
     btn.classList.toggle('hide', n === 0);
     btn.textContent = `${t('src.deleteSelected')} (${n})`;
+    /*
+     * v1.18.0（#1）：批量启用 / 停用 / 置顶按钮与删除按钮同一套显示规则 ——
+     * 没勾选就收起来，勾了 n 个就带 (n)。其中「批量启用」只在所选里确实
+     * 有停用的书源时出现，「批量停用」只在确实有启用的书源时出现，
+     * 避免点了没反应的死按钮。
+     */
+    const setBtn = (id, key, show) => {
+      const b = $(id);
+      if (!b) return;
+      b.classList.toggle('hide', !show);
+      b.textContent = `${t(key)} (${n})`;
+    };
+    const anyOff = picked.some((s) => s.enabled === false);
+    const anyOn = picked.some((s) => s.enabled !== false);
+    const anyPinned = picked.some((s) => s.pinned);
+    const anyUnpinned = picked.some((s) => !s.pinned);
+    setBtn('#srcEnableSelected', 'src.enableSelected', n > 0 && anyOff);
+    setBtn('#srcDisableSelected', 'src.disableSelected', n > 0 && anyOn);
+    setBtn('#srcPinSelected', 'src.pinSelected', n > 0 && anyUnpinned);
+    setBtn('#srcUnpinSelected', 'src.unpinSelected', n > 0 && anyPinned);
   }
 
   /**
@@ -361,6 +451,30 @@
            直接判重会让用户永远修不好——只能先删再导。 */
         const before = searchState(old);
         const after = searchState(s);
+        /*
+         * v1.18.0（#2）：老版本导入的书源没有存 jsLib，重新导入同一份文件时
+         * 把 jsLib / loginUi 补上，用户不用先删再导就能修好登录验证。
+         */
+        let patched = false;
+        if (!old.jsLib && s.jsLib) { old.jsLib = s.jsLib; patched = true; }
+        if ((!old.login || !old.login.ui) && s.login && s.login.ui) {
+          old.login = Object.assign({}, old.login || {}, { ui: s.login.ui });
+          patched = true;
+        }
+        if (patched) {
+          if (!before.ok && after.ok) {
+            old.search = s.search || {};
+            old.detail = s.detail || old.detail || {};
+            old.toc = s.toc || old.toc || {};
+            old.chapter = s.chapter || old.chapter || {};
+            old.charset = s.charset || old.charset || '';
+            old.weight = Number(s.weight) || old.weight || 0;
+            old.login = (s.login && Object.keys(s.login).length) ? s.login : (old.login || {});
+            old.healedAt = Date.now();
+          }
+          healed++;
+          continue;
+        }
         if (!before.ok && after.ok) {
           old.search = s.search || {};
           old.detail = s.detail || old.detail || {};
@@ -396,6 +510,8 @@
         enabledExplore: s.enabledExplore !== false,
         exploreUrl: s.exploreUrl || '',
         type: Number(s.type) || 0,
+        /* v1.18.0（#2）：jsLib 是登录脚本的公共函数库，丢了登录就永远跑不通 */
+        jsLib: s.jsLib || '',
         search: s.search || {}, detail: s.detail || {},
         toc: s.toc || {}, chapter: s.chapter || {},
         login: s.login || {},
@@ -539,6 +655,44 @@
       S.saveNow(); SRC.render(); App.refreshCounts();
     });
 
+    /* v1.18.0（#1）：批量启用 / 停用 / 置顶 / 取消置顶 */
+    const batchSet = (fn, tipKey) => {
+      const picked = sources().filter((s) => s.checked);
+      if (!picked.length) return;
+      const n = fn(picked);
+      S.saveNow();
+      clearOnlineCache();
+      SRC.render();
+      if (tipKey && n) UI.toast(t(tipKey, { n }));
+    };
+    const onBatch = (id, fn, tipKey) => {
+      const b = $(id);
+      if (b) b.addEventListener('click', () => batchSet(fn, tipKey));
+    };
+    onBatch('#srcEnableSelected', (picked) => {
+      let n = 0;
+      picked.forEach((s) => { if (s.enabled === false) { s.enabled = true; n++; } });
+      return n;
+    }, 'src.enabledBatch');
+    onBatch('#srcDisableSelected', (picked) => {
+      let n = 0;
+      picked.forEach((s) => { if (s.enabled !== false) { s.enabled = false; n++; } });
+      return n;
+    }, 'src.disabledBatch');
+    onBatch('#srcPinSelected', (picked) => {
+      const now = Date.now();
+      let n = 0;
+      picked.forEach((s, i) => {
+        if (!s.pinned) { s.pinned = true; s.pinnedAt = now + i; n++; }
+      });
+      return n;
+    }, 'src.pinnedBatch');
+    onBatch('#srcUnpinSelected', (picked) => {
+      let n = 0;
+      picked.forEach((s) => { if (s.pinned) { s.pinned = false; delete s.pinnedAt; n++; } });
+      return n;
+    }, 'src.unpinnedBatch');
+
     // 行内事件（事件委托）
     $('#srcList').addEventListener('click', async (e) => {
       const row = e.target.closest('.src-row');
@@ -558,6 +712,21 @@
         row.querySelector('.switch').classList.toggle('on', s.enabled !== false);
         row.classList.toggle('off', s.enabled === false);
         S.saveNow(); SRC.render(); return;
+      }
+      /* v1.18.0（#1）：行内置顶 / 取消置顶 */
+      if (e.target.closest('[data-pin]')) {
+        if (s.pinned) {
+          s.pinned = false;
+          delete s.pinnedAt;
+        } else {
+          s.pinned = true;
+          s.pinnedAt = Date.now();
+        }
+        S.saveNow();
+        clearOnlineCache();
+        SRC.render();
+        UI.toast(t(s.pinned ? 'src.pinnedOne' : 'src.unpinnedOne', { name: s.name }));
+        return;
       }
       if (e.target.closest('[data-del]')) {
         s.checked = false;
@@ -747,31 +916,50 @@
         }
 
         const st = $('#loginState');
+        const msg = $('#loginMsg');
         loginVerify.disabled = true;
         loginVerify.innerHTML = `<span class="spinner"></span>`;
         if (st) st.textContent = t('src.loginVerifying');
+        if (msg) { msg.classList.add('hide'); msg.textContent = ''; }
 
         const r = await window.folio.loginSource(s, cred);
         loginVerify.disabled = false;
         loginVerify.textContent = t('src.verify');
 
-        if (r.ok && r.data && r.data.ok) {
+        const d = (r && r.data) || null;
+        if (r.ok && d && d.ok) {
+          const authed = !!d.loggedIn;
+          /*
+           * v1.18.0（#2）：脚本登录失败时也要把「为什么失败」留下来 ——
+           * 服务端原话（例如「登录校验失败！请检查密码是否正确」）比
+           * 一句「登录失败」有用得多。所以 auth 里除了 loggedIn 还存
+           * reason / messages / fields，面板重开还能看到上次的结果。
+           */
           s.auth = {
-            loggedIn: !!r.data.loggedIn,
-            cookie: r.data.cookie || '',
-            token: r.data.token || '',
-            mode,
+            loggedIn: authed,
+            cookie: d.cookie || '',
+            token: d.token || '',
+            mode: d.mode === 'script' ? 'account' : mode,
             user: mode === 'account' ? cred.username : '',
+            reason: d.reason || '',
+            messages: Array.isArray(d.messages) ? d.messages.slice(-6) : [],
             at: Date.now(),
           };
           S.saveNow();
-          if (st) st.textContent = r.data.loggedIn ? t('src.verifyOk') : t('src.verifyNoAuth');
-          UI.toast(r.data.loggedIn ? t('src.verifyOk') : t('src.verifyNoAuth'),
-            r.data.loggedIn ? '' : 'err');
+          if (st) st.textContent = authed ? t('src.verifyOk') : t('src.verifyNoAuth');
+          if (msg && !authed && d.reason) {
+            msg.classList.remove('hide');
+            msg.textContent = d.reason;
+          }
+          UI.toast(authed ? t('src.verifyOk') : t('src.verifyNoAuth'), authed ? '' : 'err');
           SRC.render();
         } else {
           if (st) st.textContent = '';
-          UI.toast(t('src.verifyFail', { msg: (r.data && r.data.reason) || r.error || '—' }), 'err');
+          if (msg) {
+            msg.classList.remove('hide');
+            msg.textContent = (d && d.reason) || r.error || '—';
+          }
+          UI.toast(t('src.verifyFail', { msg: (d && d.reason) || r.error || '—' }), 'err');
         }
       });
     }
@@ -912,6 +1100,30 @@
     const authed = s.auth && s.auth.loggedIn;
     if (st) st.textContent = authed ? t('src.loggedIn') : t('src.loggedOut');
 
+    /*
+     * v1.18.0（#2）：脚本登录的书源只认「账号密码」，Cookie 模式对它无效。
+     * 打开面板时若识别到 loginUrl 是脚本，直接把模式切到账号密码，
+     * 并把 loginUi 里的字段名（如「邮箱 / 密码」）写进输入框的占位符，
+     * 用户一眼就知道该填什么。
+     */
+    const scriptLogin = isScriptLogin(s);
+    const uiFields = scriptLogin ? parseLoginUi(s) : [];
+    const credFields = scriptLogin ? pickCredFields(uiFields) : { userField: null, passField: null };
+    const userPh = $('#loginUser');
+    const passPh = $('#loginPass');
+    if (userPh) {
+      userPh.placeholder = credFields.userField
+        ? t('src.loginFieldTip', { name: credFields.userField.name })
+        : t('src.userHint');
+    }
+    if (passPh) {
+      passPh.placeholder = credFields.passField
+        ? t('src.loginFieldTip', { name: credFields.passField.name })
+        : t('src.passHint');
+    }
+    const modeSeg = $('#loginModeSeg');
+    if (modeSeg) modeSeg.classList.toggle('hide', scriptLogin);
+
     // 回填已保存的凭据，避免重复输入
     const ck = $('#loginCookie');
     const us = $('#loginUser');
@@ -920,9 +1132,17 @@
     if (us) us.value = (s.auth && s.auth.user) || '';
     if (ps) ps.value = '';
 
-    const mode = (s.auth && s.auth.mode) || 'cookie';
+    const mode = scriptLogin ? 'account' : ((s.auth && s.auth.mode) || 'cookie');
     $$('#loginModeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.lm === mode));
     $$('.src-login-form').forEach((f) => f.classList.toggle('hide', f.dataset.mode !== mode));
+
+    /* 上次验证留下的服务端原话，重开面板还能看到 */
+    const msg = $('#loginMsg');
+    if (msg) {
+      const reason = (s.auth && !authed && s.auth.reason) || '';
+      msg.classList.toggle('hide', !reason);
+      msg.textContent = reason;
+    }
 
     const lo = $('#loginLogout');
     if (lo) lo.style.display = authed ? '' : 'none';
@@ -987,10 +1207,10 @@
     return ONLINE.items.length;
   };
 
-  /** 取当前启用的书源池 */
+  /** 取当前启用的书源池（v1.18.0：按置顶顺序排，与书源列表一致） */
   function onlinePool() {
     /* 必须有 search.url 才能检索，否则一定失败，白白占一个并发的名额 */
-    return sources().filter((s) => s.enabled !== false && s.search && s.search.url);
+    return sortByPinned(sources().filter((s) => s.enabled !== false && s.search && s.search.url));
   }
   SRC.onlinePool = onlinePool;
   /* 供冒烟测试与调试面板读取本轮进度 */
@@ -1178,7 +1398,12 @@
   /** 对全部启用书源发起并发检索；scope 为书源 id 时只查那一个 */
   async function searchOnline(kw, opts) {
     opts = opts || {};
-    const key = kw + '|' + (opts.srcId || 'all');
+    /*
+     * v1.18.0（#3）：opts.srcId 显式给定时按它（换源等内部调用传 null 表示全部）；
+     * 没给时用搜索页下拉选中的书源（settings.onlineSource）。
+     */
+    const srcId = (opts.srcId !== undefined) ? opts.srcId : onlineSourceId();
+    const key = kw + '|' + (srcId || 'all');
     if (!opts.force && ONLINE.cache.has(key)) {
       ONLINE.kw = kw;
       ONLINE.items = ONLINE.cache.get(key);
@@ -1186,7 +1411,7 @@
       renderOnline();
       return ONLINE.items;
     }
-    const pool = onlinePool().filter((s) => !opts.srcId || s.id === opts.srcId);
+    const pool = onlinePool().filter((s) => !srcId || s.id === srcId);
     if (!pool.length) {
       ONLINE.kw = kw;
       ONLINE.items = [];
@@ -1268,13 +1493,59 @@
     onlineKick(q);
   };
 
+  /**
+   * v1.18.0（#3）：单书源选择。
+   * 存在 settings.onlineSource 里（书源 id，空串 = 全部启用书源），
+   * 跨会话保留。searchOnline 的 opts.srcId 本来就能只查一个源，
+   * 这里补的是「界面上能选」+「选完记得住」两件事。
+   */
+  function onlineSourceId() {
+    const st = S.state.settings;
+    const id = String(st.onlineSource || '');
+    if (!id) return '';
+    /* 选中的书源可能已被删或停用，这时自动回到「全部」 */
+    const hit = sources().find((s) => s.id === id && s.enabled !== false);
+    return hit ? id : '';
+  }
+  SRC.onlineSourceId = onlineSourceId;
+
+  /** 当前这一轮检索实际要用的书源池（单源时只含那一个） */
+  function onlineActivePool() {
+    const pool = onlinePool();
+    const id = onlineSourceId();
+    return id ? pool.filter((s) => s.id === id) : pool;
+  }
+  SRC.onlineActivePool = onlineActivePool;
+
+  /** 把书源池灌进 #osSource 下拉；只在书源变化 / 同步时调 */
+  function fillOnlineSourceSelect() {
+    const sel = $('#osSource');
+    if (!sel) return;
+    const pool = onlinePool();
+    const cur = onlineSourceId();
+    const optAll = `<option value="">${esc(t('search.onlineAllSources'))}</option>`;
+    const opts = pool.map((s) =>
+      `<option value="${esc(s.id)}">${esc(s.name)}${s.pinned ? ' ★' : ''}</option>`).join('');
+    sel.innerHTML = optAll + opts;
+    sel.value = cur;
+    sel.disabled = !onlineOn() || pool.length === 0;
+  }
+  SRC.fillOnlineSourceSelect = fillOnlineSourceSelect;
+
   /** 同步搜索模块顶部的开关与书源计数 */
   function syncOnlineSwitch() {
     const sw = $('#osEnabled');
     if (sw) sw.classList.toggle('on', onlineOn());
-    const n = onlinePool().length;
+    fillOnlineSourceSelect();
+    const pool = onlineActivePool();
+    const n = pool.length;
     const cnt = $('#osSrcCount');
-    if (cnt) cnt.textContent = t('search.onlineSrcCount', { n });
+    if (cnt) {
+      const id = onlineSourceId();
+      cnt.textContent = id
+        ? t('search.onlineSrcSingle', { name: (pool[0] && pool[0].name) || '' })
+        : t('search.onlineSrcCount', { n });
+    }
     const retry = $('#osRetry');
     if (retry) retry.classList.toggle('hide', !onlineOn() || n === 0);
     // v1.7.0：匹配模式 / 线程数回填
@@ -1287,6 +1558,8 @@
     const on = onlineOn();
     if (seg) seg.classList.toggle('off', !on);
     if (th) th.disabled = !on;
+    const srcSel = $('#osSource');
+    if (srcSel) srcSel.disabled = !on || onlinePool().length === 0;
   }
 
   /** 绑定开关与「重新检索」：开关状态写入 settings，跨会话保留 */
@@ -1352,6 +1625,28 @@
         S.saveSettings();
         syncOnlineSwitch();
         UI.toast(t('search.threadTip', { n: fixed }));
+      });
+    }
+
+    /*
+     * v1.18.0（#3）：单书源下拉。
+     * 切换书源等于换了检索范围，旧缓存一律作废并立刻重搜当前关键词。
+     */
+    const srcSel = $('#osSource');
+    if (srcSel && !srcSel.__bound) {
+      srcSel.__bound = true;
+      srcSel.addEventListener('change', () => {
+        const id = String(srcSel.value || '');
+        S.state.settings.onlineSource = id;
+        S.saveSettings();
+        syncOnlineSwitch();
+        clearOnlineCache();
+        const q = (($('#searchInput') || {}).value || '').trim();
+        if (q && onlineOn()) searchOnline(q, { force: true });
+        else SRC.clearOnline();
+        UI.toast(id
+          ? t('search.onlineSingleTip', { name: (srcSel.selectedOptions[0] || {}).textContent || '' })
+          : t('search.onlineAllTip'));
       });
     }
     syncOnlineSwitch();

@@ -439,20 +439,31 @@
     if (!body) return;
     body.innerHTML = '';
 
-    // 视图标题
-    let title = t('nav.library');
-    if (view === 'favorites') title = t('nav.favorites');
-    else if (view === 'recent') title = t('nav.recent');
-    else if (view === 'audiobooks') title = t('nav.audiobooks');
-    else if (view === 'comics') title = t('nav.comics');
-    else if (view === 'search') title = t('nav.search');
-    if (S.state.shelfId) {
-      // v1.8.1：分组按模块隔离，当前分组必须属于本模块才显示其名称
-      const sh = S.shelvesOf(view).find((s) => s.id === S.state.shelfId);
-      if (sh) title = sh.name;
+    /*
+     * v1.18.0：标题与计数只归「书目类视图」所有。
+     *
+     * 在线搜索、补目录这类异步流程结束时会调 LIB.render() 重绘列表，如果此时
+     * 用户已经切到书源 / 设置 / 首页，这里再写一次 #viewTitle 就会把顶栏标题
+     * 覆盖成「书架」——书源二级页（如替换净化规则）刚设好的标题被冲掉。
+     * 所以不是书目类视图时直接跳过标题与副标题。
+     */
+    const TITLE_VIEWS = ['library', 'favorites', 'recent', 'audiobooks', 'comics', 'search'];
+    if (TITLE_VIEWS.indexOf(view) !== -1) {
+      // 视图标题
+      let title = t('nav.library');
+      if (view === 'favorites') title = t('nav.favorites');
+      else if (view === 'recent') title = t('nav.recent');
+      else if (view === 'audiobooks') title = t('nav.audiobooks');
+      else if (view === 'comics') title = t('nav.comics');
+      else if (view === 'search') title = t('nav.search');
+      if (S.state.shelfId) {
+        // v1.8.1：分组按模块隔离，当前分组必须属于本模块才显示其名称
+        const sh = S.shelvesOf(view).find((s) => s.id === S.state.shelfId);
+        if (sh) title = sh.name;
+      }
+      $('#viewTitle').textContent = title;
+      $('#viewMeta').textContent = `${list.length} / ${S.books().length}`;
     }
-    $('#viewTitle').textContent = title;
-    $('#viewMeta').textContent = `${list.length} / ${S.books().length}`;
 
     if (!list.length) {
       /*
