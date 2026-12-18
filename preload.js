@@ -26,6 +26,12 @@ contextBridge.exposeInMainWorld('folio', {
   setFullScreen: (v) => invoke('sys:setFullScreen', v),
   isFullScreen: () => invoke('sys:isFullScreen'),
 
+  // v1.19.0（#5）：资料库存储位置
+  dataLocation: () => invoke('data:getLocation'),
+  setDataLocation: (dir) => invoke('data:setLocation', { dir }),
+  resetDataLocation: () => invoke('data:resetLocation'),
+  relaunchApp: () => invoke('data:relaunch'),
+
   // 对话框
   pickFiles: (opts) => invoke('dialog:pickFiles', opts),
   pickDir: (opts) => invoke('dialog:pickDir', opts),

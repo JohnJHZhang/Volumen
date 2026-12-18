@@ -1561,7 +1561,18 @@ input[type="range"]::-webkit-slider-thumb {
 .rd-bar > * { -webkit-app-region: no-drag; }
 /* macOS 无边框窗口：给红黄绿信号灯让位，否则「退出阅读」会被信号灯压住 */
 [data-platform="darwin"] .rd-bar { padding-left: 84px; }
-.rd-bar.hide { opacity: 0; pointer-events: none; }
+/*
+ * v1.19.0（#3/#4）：自动隐藏顶栏/底栏只做「透明 + 不接事件」，**绝不收起布局**。
+ *
+ * 根因：全局 `.hide { display: none !important }`（本文件末尾）带 `!important`，
+ * 会压过这里只写了 opacity 的 `.rd-bar.hide`，于是顶栏隐藏时真被 display:none。
+ * 阅读器是纵向 flex 布局，顶栏（46px）一塌，下面的目录面板 / 正文整体上跳 46px：
+ *   - #4 目录头「目录 / 490」跳到窗口最顶端，正好压在 macOS 红黄绿信号灯下重叠；
+ *   - #3 目录项坐标随之上移，鼠标按下与松开之间布局发生位移，点击被判飞 ——
+ *     表现就是「点了第二章后点不回第一章」。
+ * 这里用同等 `!important` 把 display 抢回来，保证隐藏态只改透明度、布局恒定。
+ */
+.rd-bar.hide { opacity: 0; pointer-events: none; display: flex !important; }
 .rd-bar .rd-title { flex: 1 1 auto; font-size: 12.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--rd-dim); }
 .rd-bar button {
   height: 27px; padding: 0 9px; border-radius: 7px;
@@ -1648,7 +1659,7 @@ input[type="range"]::-webkit-slider-thumb {
  * 正在阅读的那一页会随之上跳——滚动位置被重新夹紧，阅读进度随之丢失。
  * 改为「透明 + 不接事件」，视觉上仍是自动隐藏，布局却始终稳定。
  */
-.rd-foot.hide { opacity: 0; pointer-events: none; border-color: transparent; }
+.rd-foot.hide { opacity: 0; pointer-events: none; border-color: transparent; display: flex !important; }
 .rd-foot .bar {
   flex: 1 1 auto; height: 3px; border-radius: 2px;
   background: rgba(128,128,128,.22); overflow: hidden;

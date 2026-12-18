@@ -333,9 +333,9 @@
         <div class="art">${ICON.headphone || ICON.book}</div>
         <h3>${esc(t('ab.empty'))}</h3>
         <p>${esc(t('ab.emptyDesc'))}</p>
-        <button class="btn primary lg" id="emptyImport">${ICON.down}${esc(t('tool.import'))}</button>`;
+        <button class="btn primary lg" id="emptyImport">${ICON.down}${esc(t('menu.importFile'))}</button>`;
       const b0 = wrap.querySelector('#emptyImport');
-      if (b0) b0.addEventListener('click', () => LIB.importFiles('audiobook'));
+      if (b0) b0.addEventListener('click', () => LIB.importFiles('auto'));
       return wrap;
     }
     // v1.8.0：漫画模块自身为空时给出导入引导
@@ -344,9 +344,9 @@
         <div class="art">${ICON.comic || ICON.image}</div>
         <h3>${esc(t('comic.empty'))}</h3>
         <p>${esc(t('comic.emptyDesc'))}</p>
-        <button class="btn primary lg" id="emptyImport">${ICON.down}${esc(t('menu.importComic'))}</button>`;
+        <button class="btn primary lg" id="emptyImport">${ICON.down}${esc(t('menu.importFile'))}</button>`;
       const bc = wrap.querySelector('#emptyImport');
-      if (bc) bc.addEventListener('click', () => LIB.importFiles('comic'));
+      if (bc) bc.addEventListener('click', () => LIB.importFiles('auto'));
       return wrap;
     }
     // 搜索模块未输入关键词时给出引导，而不是把书库当成搜索结果列出来
@@ -769,6 +769,16 @@
     }
     return Promise.all(jobs.map((p) => Promise.resolve(p).catch(() => {})));
   }
+
+  /**
+   * v1.19.0（#9）：静默删除一本书（清磁盘文件 + 移出索引），供「同名替换」调用。
+   * 与 deleteBooks 的区别是不再弹二次确认——调用方（替换确认框）已经问过了。
+   */
+  LIB.purgeBook = async function (id) {
+    if (!id) return;
+    await purgeFiles([id]);
+    S.removeBooks([id]);
+  };
 
   LIB.deleteSelected = async function () {
     const ids = [...S.state.selection];
@@ -1588,23 +1598,19 @@
   };
 
   /* ---------------- 导入 ---------------- */
+  /*
+   * v1.19.0（#7）：导入入口统一为「导入文件」。
+   * 以前这里并列「导入图书 / 导入文本 / 导入漫画 / 有声书 / 导入语音」五个入口，
+   * 用户必须先选对类别再选文件，选错了就报错或进错模块。现在只保留一个
+   * 「导入文件」，选完文件后按扩展名自动归入对应模块（图书 / 漫画 / 有声书）。
+   * v1.19.0（#8）：同时取消「导入语音」入口。
+   */
   LIB.importDialog = function () {
     const items = [
       {
-        label: t('menu.importBook'), icon: 'book', hint: 'EPUB · TXT · MD',
-        onClick: () => LIB.importFiles('book'),
+        label: t('menu.importFile'), icon: 'down', hint: 'EPUB · TXT · MD · CBZ · MP3',
+        onClick: () => LIB.importFiles('auto'),
       },
-      {
-        label: t('menu.importText'), icon: 'text', hint: 'TXT · MD · HTML',
-        onClick: () => LIB.importFiles('text'),
-      },
-      { label: t('menu.importComic'), icon: 'image', hint: 'CBZ · PDF', onClick: () => LIB.importFiles('comic') },
-      { sep: true },
-      {
-        label: t('type.audiobook'), icon: 'headphone', hint: 'MP3 · M4A · MP4',
-        onClick: () => LIB.importFiles('audiobook'),
-      },
-      { label: t('menu.importAudio'), icon: 'audio', hint: 'MP3 · M4A · MP4', onClick: () => LIB.importFiles('audio') },
       { sep: true },
       { label: t('menu.importSource'), icon: 'globe', onClick: () => { window.SRC && window.SRC.focusImport(); } },
     ];
@@ -1613,56 +1619,80 @@
   };
 
   LIB.importFiles = async function (kind) {
-    const filters = kind === 'audio'
-      ? [{ name: '音频', extensions: ['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg', 'opus', 'wma', 'mp4'] }]
-      : kind === 'audiobook'
-        ? [{ name: '有声书音频', extensions: ['mp3', 'm4a', 'm4b', 'wav', 'aac', 'flac', 'ogg', 'opus', 'wma', 'aiff', 'mp4', 'm4v'] }]
-        : kind === 'comic'
-          ? [{ name: '漫画', extensions: ['cbz', 'zip', 'pdf', 'cbt'] }]
-          : [{ name: '文本与电子书', extensions: ['epub', 'mobi', 'azw3', 'azw', 'txt', 'md', 'markdown', 'text', 'log', 'htm', 'html', 'rtf'] }];
-    const files = await window.folio.pickFiles({ title: t('tool.import'), filters });
+    /* v1.19.0（#7）：统一按「全部支持格式」选文件，后续按扩展名路由到模块 */
+    const filters = [{
+      name: t('menu.importFile'),
+      extensions: [
+        'epub', 'mobi', 'azw3', 'azw', 'txt', 'md', 'markdown', 'text', 'log', 'htm', 'html', 'rtf',
+        'cbz', 'zip', 'pdf', 'cbt',
+        'mp3', 'm4a', 'm4b', 'wav', 'aac', 'flac', 'ogg', 'opus', 'wma', 'aiff', 'mp4', 'm4v',
+      ],
+    }];
+    const files = await window.folio.pickFiles({ title: t('menu.importFile'), filters });
     if (!files || !files.length) return;
     await LIB.importPaths(files, kind);
   };
 
   const COMIC_EXT = ['cbz', 'pdf', 'cbt', 'zip'];
   /* v1.8.0：新增 mobi / azw3 / azw —— 三者同为 PalmDOC 容器，走 lib/mobi.js */
-  const BOOK_EXT = ['epub', 'mobi', 'azw3', 'azw', 'txt', 'md', 'markdown', 'text', 'log', 'htm', 'html'];
-  const AUDIO_EXT = ['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg', 'opus', 'mp4'];
-  /* v1.9.0：有声书加 .mp4 —— 很多整套有声书是视频容器封装的音频 */
+  const BOOK_EXT = ['epub', 'mobi', 'azw3', 'azw', 'txt', 'md', 'markdown', 'text', 'log', 'htm', 'html', 'rtf'];
+  /* v1.19.0（#7/#8）：取消「导入语音」，音频统一归入有声书（多轨/单轨）模块 */
   const ABOOK_EXT = ['mp3', 'm4a', 'm4b', 'wav', 'aac', 'flac', 'ogg', 'opus', 'wma', 'aiff', 'mp4', 'm4v'];
 
+  /*
+   * v1.19.0（#7）：按扩展名决定归属模块。
+   *   · 文本 / 电子书（epub/mobi/azw/txt/md/html…）→ 图书（书架）
+   *   · 漫画（cbz/pdf/cbt/zip）                    → 漫画
+   *   · 音频（mp3/m4a/mp4/m4v…）                   → 有声书
+   * 返回 '' 表示不支持该格式。
+   */
+  function routeKind(ext) {
+    if (BOOK_EXT.includes(ext)) return 'book';
+    if (COMIC_EXT.includes(ext)) return 'comic';
+    if (ABOOK_EXT.includes(ext)) return 'audiobook';
+    return '';
+  }
+
   LIB.importPaths = async function (files, forced) {
-    const books = [], texts = [], audios = [], comics = [], abooks = [], errors = [];
+    const books = [], comics = [], abooks = [], errors = [];
     for (const f of files) {
       const ext = (f.split('.').pop() || '').toLowerCase();
-      /*
-       * v1.9.0：有声书导入走独立通道。
-       * 以前只有 AUDIO_EXT 一条路径，导致「导入有声书」实际导入成了单集音频，
-       * 条目类型是 audio 而非 audiobook，在有声书模块里看不到（那里期望多轨条目）。
-       * 现在：用户明确选了「有声书」就强制 audiobook；拖拽/批量导入时
-       * m4b / mp4 / m4v 这类天然属于有声书的扩展名也归到 audiobook。
-       */
-      const ABOOK_ONLY = ['m4b', 'mp4', 'm4v'];
-      const kind = forced || (BOOK_EXT.includes(ext) ? 'book'
-        : COMIC_EXT.includes(ext) ? 'comic'
-        : ABOOK_ONLY.includes(ext) ? 'audiobook'
-        : AUDIO_EXT.includes(ext) ? 'audio' : '');
+      /* v1.19.0（#7）：统一按扩展名路由到对应模块 */
+      const kind = routeKind(ext);
       if (!kind) { errors.push(f); continue; }
       const r = kind === 'book' ? await window.folio.importBook(f)
         : kind === 'comic' ? await window.folio.importComic(f)
-        : kind === 'text' ? await window.folio.importText(f)
-        : kind === 'audiobook' ? await window.folio.importAudiobook({ paths: [f] })
-        : await window.folio.importAudio(f);
+        : await window.folio.importAudiobook({ paths: [f] });
       if (r.ok) {
-        if (r.data && r.data.book) books.push(r.data.book);
-        else if (kind === 'comic') comics.push(r.data);
-        else if (kind === 'audio') audios.push(r.data);
-        else if (kind === 'audiobook') abooks.push(r.data.book || r.data);
-        else texts.push(r.data);
+        const item = kind === 'book' ? (r.data.book || r.data)
+          : kind === 'comic' ? r.data
+          : (r.data.book || r.data);
+        /*
+         * v1.19.0（#9）：导入前检查同名书，弹窗询问是否替换。
+         * 同名（不同 id）才提示；用户确认则删旧条目再入新条目，取消则放弃本次导入
+         * （并清掉刚写进磁盘的正文/漫画/音频，避免留下孤儿文件）。
+         */
+        const same = item && item.title && S.findSameTitle
+          ? S.findSameTitle(item.title, item.author, item.id) : null;
+        if (same) {
+          const ok = await UI.confirm(t('src.sameNameReplace', {
+            name: same.title || item.title,
+            old: [same.author, same.format].filter(Boolean).join(' · ') || t('card.unknown'),
+            nw: [item.author, item.format].filter(Boolean).join(' · '),
+          }), { ok: t('src.sameNameOk'), cancel: t('src.sameNameCancel') });
+          if (!ok) {
+            /* 放弃：清理刚导入产生的文件（不删已存在的旧条目） */
+            try { await purgeFiles([item.id]); } catch (_) {}
+            continue;
+          }
+          try { await LIB.purgeBook(same.id); } catch (_) { S.removeBooks([same.id]); }
+        }
+        if (kind === 'book') books.push(item);
+        else if (kind === 'comic') comics.push(item);
+        else abooks.push(item);
       } else errors.push(r.error || f);
     }
-    const all = books.concat(texts, audios, comics, abooks);
+    const all = books.concat(comics, abooks);
     for (const b of all) S.upsertBook(b);
 
     /*
@@ -1700,8 +1730,6 @@
     }
 
     if (books.length) UI.toast(t('msg.imported', { n: books.length }));
-    if (texts.length) UI.toast(t('msg.importedText', { n: texts.length }));
-    if (audios.length) UI.toast(t('msg.importedAudio', { n: audios.length }));
     if (comics.length) UI.toast(t('msg.importedComic', { n: comics.length }));
     if (abooks.length) UI.toast(t('msg.importedAudio', { n: abooks.length }));
     if (errors.length) UI.toast(t('msg.importFail', { msg: String(errors[0]).slice(0, 60) }), 'err');

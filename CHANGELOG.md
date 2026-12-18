@@ -4,6 +4,56 @@
 
 ---
 
+## v1.19.0 — 2026-12-18
+
+第二十八个公开版本，**次版本号递增**，无破坏性变更。修九处问题并补上两项能力：书源登录后的搜索失效、下载到本地无文件、目录点回上一章失效、macOS 交通灯压住标题、TXT / MD / HTML 导入无法完整加载与切章、导入入口合并为「导入文件」并自动归类、取消「导入语音」、同名书籍替换确认，以及资料库位置支持自定义。
+
+完整说明见 [RELEASE-v1.19.0.md](RELEASE-v1.19.0.md)。
+
+---
+
+### 一、修复：书源登录后无法用登录态搜索
+
+`request()` 在计算 `needCookie` 之前先注入 `source.auth.cookie`（仅当 `loggedIn` 为真），请求头统一带出 `Cookie`，搜索 / 详情 / 目录 / 正文四条链路同时生效。本地 mock 站点端到端验证：未登录返回空，登录后同一关键词能拿到结果。
+
+### 二、修复：下载到本地提示成功但无文件
+
+`net:saveToDir` 的 `bookId` 分支改为平级读取 `store.loadBookText(bookId)`，把 `title + text` 拼成完整 TXT 写入目标目录；写完校验文件存在且非空，失败如实返回 `{ok:false}`，不再假报成功。
+
+### 三、修复：目录点第二章后无法再点回第一章
+
+阅读器目录栏 / 底部进度条用 `.hide` 收起时只改了 `opacity`，`display` 仍参与布局，被折叠成 44 / 46 px 的窄条压在目录上盖住第一章。`.rd-bar.hide` 与 `.rd-foot.hide` 补上 `display: flex !important`，收起时不再参与布局塌缩。
+
+### 四、修复：macOS 交通灯压住「目录 / 490」标题
+
+macOS 隐藏式标题栏下红黄绿圆点浮在内容区左上角，与目录头部文字重叠。目录 / 章节头部在 macOS 下为交通灯预留左侧安全区（`padding-left`），窄窗与不同缩放比例下都不再叠字。
+
+### 五、新增：资料库位置支持自定义
+
+设置 → 存储 → 「资料库位置」显示当前路径，提供「更改位置」「恢复默认」。更改位置时校验（不能相同、不能是当前目录的子目录、目标已有同名资料库则**接管而不覆盖**），把 `index.json`、书籍、封面、音频等整体**复制**到新位置（原位置保留不删）；位置写入 `data-location.json`，重启生效并提示是否立即重启。新增 8 个 i18n 词条 × 5 语言（`set.dataRoot.*`）。
+
+### 六、修复：导入文本（TXT / MD / HTML）无法完整加载与切章
+
+`lib/text.js` 重写：新增 `htmlToText()`（丢注释 / doctype / script / style / head / noscript / svg，`h1~h6` 转标题记号，块级闭合与 `<br>` / `<hr>` / `<p>` / `<li>` 转换行，实体解码）、`mdToText()`（代码围栏跟踪，ATX 标题转记号，分隔线 / 引用 / 列表 / 行内样式清洗）、`splitHtmlMd()`（按行首标题记号精确切章，记号不足回落 `splitChapters()`）、`parseDocument(buf, ext)`（`sniffDecode` 后按扩展名分派，统一返回 `{ text, encoding, chapters }`）。`book:import` 与 `media:importText` 改走 `parseDocument`；阅读器文本视图改为整篇拼接，不再只显示第一章。
+
+### 七、优化：导入入口合并为「导入文件」，按格式自动归类
+
+主进程应用菜单「文件」子菜单只保留「导入文件…」（`Cmd/Ctrl+O`）与「导入书源…」；渲染层导入弹窗合并为两项；文件选择器使用统一过滤器（epub / mobi / azw3 / txt / md / html / cbz / zip / pdf / cbt / mp3 / m4a / wav / flac …）；选完按扩展名路由（`routeKind(ext)`）：文本 / 电子书 → 图书，cbz / pdf / cbt / zip → 漫画，音频 → 有声书，不支持的格式归入错误提示；空态引导按钮同步改为「导入文件」。
+
+### 八、取消：「导入语音」模块与播放界面
+
+删除「导入语音」入口及 `AUDIO_EXT`，音频统一归入有声书模块；删除阅读器里的 `audio` 播放分支（`rd-audio` / `<audio controls>`）；新增 `migrateAudioItems()`，加载索引时把 `type === 'audio'` 的条目补上 `tracks[]` 并转为 `audiobook`；筛选栏与隐私空间类型筛选项去掉「语音」；新增 `menu.importFile` × 5。
+
+### 九、新增：同名书籍加入书架时弹窗确认是否替换
+
+`state.js` 新增 `findSameTitle(title, author, excludeId)`（书名 trim + 小写全等；有作者时优先作者一致，否则回落第一条同名）；`LIB.purgeBook(id)` 静默删除旧条目及本地文件；导入路径与书源下载路径都先查同名，命中则弹窗显示「已有 / 新书」，确认「替换」删旧入新，选「保留原书」放弃本次导入并清理临时文件；同一条目重复加入（同 `link` + 同 `sourceUrl`）不弹窗；`isInShelf()` 判定收紧为同名同源，不同源的搜索结果仍可点「加入书架」并走替换确认；新增 `src.sameNameReplace` / `src.sameNameOk` / `src.sameNameCancel` × 5。
+
+### 十、验证
+
+`scripts/verify-1.19.0.js` **56 项全 PASS**；冒烟测试 **219 条全 PASS**；独立 node 单测 `lib/text.js` 14 项全 PASS、资料库位置 8 项全 PASS；Electron 探针覆盖导入菜单 2 项、扩展名路由、同名确认真假分支、audio 迁移含 `tracks`、阅读器无 audio 分支、12 个新词条 × 5 语言。
+
+---
+
 ## v1.18.1 — 2026-12-18
 
 第二十七个公开版本，**修订号递增**，无破坏性变更。修四处日常最硌手的问题：书源登录框跟随当前登录书源行下方；登录脚本缺 `jsLib` 时不再只甩一句 `host is not defined`；换源之后自动拉取新源目录并可按需抓正文；「第二十一集 第29章」这类复合编号的排序修正。

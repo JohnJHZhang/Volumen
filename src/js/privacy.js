@@ -179,7 +179,7 @@
   ];
   const TYPES = [
     ['all', 'filter.all'], ['book', 'filter.book'], ['text', 'filter.text'],
-    ['comic', 'filter.comic'], ['audiobook', 'type.audiobook'], ['audio', 'type.audio'],
+    ['comic', 'filter.comic'], ['audiobook', 'type.audiobook'],
   ];
 
   function pref() {

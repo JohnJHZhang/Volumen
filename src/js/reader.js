@@ -177,32 +177,6 @@
     $('#rdBar').classList.remove('hide');
     applyStyle();
 
-    // 音频
-    if (b.type === 'audio') {
-      $('#rdToc').classList.remove('on');
-      $('#rdTocBtn').classList.add('hide');
-      $('#rdChTitle').textContent = '';
-      $('#rdText').innerHTML = '';
-      $('#rdText').style.fontFamily = 'var(--font-ui)';
-      const wrap = el('div', 'rd-audio');
-      wrap.innerHTML = `<div class="big-ic">${ICON.audio}</div>
-        <div style="font-size:14px;font-weight:560">${esc(b.title)}</div>
-        <div style="font-size:11.5px;opacity:.55">${esc(b.format || '')} · ${esc(b.sizeLabel || '')}</div>
-        <div style="font-size:11.5px;opacity:.5;margin-top:-6px">${esc(t('reader.audioHint'))}</div>`;
-      const a = document.createElement('audio');
-      a.controls = true;
-      a.src = 'folio-file:///' + encodeURI(String(b.relPath || b.rel || '').split('\\').join('/'));
-      a.style.width = 'min(460px,100%)';
-      wrap.appendChild(a);
-      $('#rdText').appendChild(wrap);
-      $('#rdFoot').classList.remove('hide');
-      $('#rdPos').textContent = b.format || '';
-      $('#rdPct').textContent = '—';
-      $('#rdBarFill').style.width = '0%';
-      S.setProgress(b.id, b.progress || 0, b.lastChapter || 0);
-      return;
-    }
-
     // 文本素材：直接展示原文
     if (b.type === 'text') {
       $('#rdToc').classList.remove('on');
@@ -210,7 +184,19 @@
       $('#rdText').style.fontFamily = '';
       $('#rdChTitle').textContent = t('reader.textHint');
       const r = await window.folio.bookChaptersText(b.id);
-      const txt = r.ok && r.data && r.data.length ? r.data[0].text : (b.preview || '');
+      /*
+       * v1.19.0（#6）：文本素材按整篇展示，而不是只取第 0 章。
+       * 以前 `r.data[0].text` 只渲染第一章 —— 一旦 HTML/MD/长 TXT 被切成多章，
+       * 阅读器就只显示开头一段，正文「加载不全」。现在把各章拼起来（带章节
+       * 标题分隔），保证整篇可读。
+       */
+      let txt = '';
+      if (r.ok && Array.isArray(r.data) && r.data.length) {
+        txt = r.data
+          .map((c) => (c.title ? c.title + '\n\n' : '') + (c.text || ''))
+          .join('\n\n\n').trim();
+      }
+      if (!txt) txt = b.preview || '';
       if (!txt) return bail(t('reader.noContent', { name: b.title }));
       $('#rdText').textContent = txt;
       $('#rdFoot').classList.remove('hide');

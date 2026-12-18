@@ -517,6 +517,60 @@ function registerIpc() {
   handle('sys:setFullScreen', (v) => { if (win) win.setFullScreen(v); return true; });
   handle('sys:isFullScreen', () => (win ? win.isFullScreen() : false));
 
+  /* --- v1.19.0（#5）：资料库存储位置 --- */
+  handle('data:getLocation', () => ({
+    current: store.root(),
+    isCustom: path.resolve(store.root()) !== path.resolve(DEFAULT_DATA_ROOT),
+    default: DEFAULT_DATA_ROOT,
+  }));
+  /*
+   * 迁移资料库到新目录。
+   *
+   * 流程：校验目标 → 把当前 library 整个拷到「目标/library」→ 落配置 →
+   * 让用户重启生效。重启比运行时热切换稳得多：store 的 ROOT、协议处理器、
+   * 已打开的阅读器 / 封面 URL、各种缓存句柄都指着旧路径，热切换要逐个重连，
+   * 任何一处漏掉都会读到半截数据；重启后全部从新路径干净初始化。
+   *
+   * 关键安全点：**只拷不删**。源目录保留，确认新位置能正常打开后，用户想清理
+   * 旧目录再手动删 —— 绝不在迁移时动用户的原始数据。
+   */
+  handle('data:setLocation', async (payload) => {
+    const raw = String((payload && payload.dir) || '').trim();
+    if (!raw) throw new Error('未选择目标目录');
+    const base = path.resolve(raw);
+    if (!fs.existsSync(base) || !fs.statSync(base).isDirectory()) {
+      throw new Error('目标目录不存在');
+    }
+    const srcLib = path.resolve(store.root());
+    const destLib = path.join(base, 'library');
+    if (path.resolve(destLib) === srcLib) throw new Error('目标与当前位置相同');
+    /* 不能迁进自己的子目录，否则递归复制会把自己套娃 */
+    if ((path.resolve(destLib) + path.sep).startsWith(srcLib + path.sep)) {
+      throw new Error('不能迁移到当前资料库的子目录内');
+    }
+    /* 目标已有 library 且非空：直接采用它（视为「指向一份已有的库」），不覆盖 */
+    let adopted = false;
+    if (fs.existsSync(destLib) && fs.existsSync(path.join(destLib, 'index.json'))) {
+      adopted = true;
+    } else {
+      fs.mkdirSync(destLib, { recursive: true });
+      fs.cpSync(srcLib, destLib, { recursive: true });
+    }
+    writeCustomDataRoot(destLib);
+    return { dir: destLib, adopted };
+  });
+  /* 恢复到默认位置（只改指向，不搬数据——默认目录里本就有一份或将重新初始化） */
+  handle('data:resetLocation', () => {
+    writeCustomDataRoot('');
+    return { dir: DEFAULT_DATA_ROOT };
+  });
+  /* 重启应用使新资料库位置生效 */
+  handle('data:relaunch', () => {
+    app.relaunch();
+    app.exit(0);
+    return true;
+  });
+
   /* --- 打开对话框（返回原始值，不包装 ok/data） --- */
   handleRaw('dialog:pickFiles', async (opts) => {
     const r = await dialog.showOpenDialog(win, {
@@ -627,10 +681,12 @@ function registerIpc() {
       };
     }
 
-    // 纯文本族
+    // 纯文本族（含 HTML / Markdown —— parseDocument 按扩展名规整正文并切章）
     const raw = fs.readFileSync(filePath);
-    const { text, encoding } = textlib.sniffDecode(raw);
-    const chapters = textlib.splitChapters(text);
+    const parsed = textlib.parseDocument(raw, ext);
+    const text = parsed.text;
+    const encoding = parsed.encoding;
+    const chapters = parsed.chapters;
     const bookId = id;
     store.saveBookText(bookId, chapters);
     const firstPara = text.split('\n').map((s) => s.trim()).find((s) => s.length > 12) || '';
@@ -669,10 +725,13 @@ function registerIpc() {
   /* --- 导入文本素材 / 音频 --- */
   handle('media:importText', (filePath) => {
     const raw = fs.readFileSync(filePath);
-    const { text, encoding } = textlib.sniffDecode(raw);
+    /* v1.19.0（#6）：HTML / Markdown 先规整成纯文本再入库，避免阅读器里满屏标签 */
+    const parsed = textlib.parseDocument(raw, path.extname(filePath));
+    const text = parsed.text;
+    const encoding = parsed.encoding;
     const imp = store.importText(filePath);
     const st = fs.statSync(filePath);
-    const chapters = textlib.splitChapters(text);
+    const chapters = parsed.chapters;
     const bookId = store.hashId(imp.rel + st.size);
     store.saveBookText(bookId, chapters);
     return {
@@ -2079,21 +2138,32 @@ ${navItems}
       .replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
     const out = path.join(target, safeName);
 
+    /*
+     * v1.19.0（#2）：三种来源平级判断，别再相互嵌套。
+     *
+     * 旧实现把 `bookId` 分支写在 `if (dataUrl)` 内部（dataUrl 既不是 data:
+     * 就当 bookId 处理）。可书架 / 详情页的「下载到本地」只传
+     * `{ dir, filename, bookId }`，根本没有 dataUrl —— 于是整段 if 被跳过，
+     * buf 一直是 null，最后抛「没有可写入的内容」。表现就是用户点「下载到本地」，
+     * 进度跑完像是成功了，磁盘上却没有任何文件。
+     *
+     * 现在按优先级平级取内容：dataUrl(base64) → text → bookId(导出已抓正文)。
+     */
     let buf = null;
-    if (dataUrl) {
-      if (/^data:/.test(dataUrl)) {
-        buf = Buffer.from(String(dataUrl).split(',')[1] || '', 'base64');
-      } else if (bookId) {
-        // 内部书源书籍：把已抓取的正文导出为 TXT / EPUB 风格文本
-        const t = store.loadBookText(bookId);
-        if (t && Array.isArray(t.chapters)) {
-          buf = Buffer.from(t.chapters
-            .map((c) => (c.title ? c.title + '\n\n' : '') + (c.text || ''))
-            .join('\n\n\n'), 'utf8');
-        }
-      }
+    if (dataUrl && /^data:/.test(dataUrl)) {
+      buf = Buffer.from(String(dataUrl).split(',')[1] || '', 'base64');
     } else if (text != null) {
       buf = Buffer.from(String(text), 'utf8');
+    } else if (bookId) {
+      // 内部书源书籍：把已抓取的正文导出为 TXT（标题 + 正文，章节间空行分隔）
+      const t = store.loadBookText(bookId);
+      const chapters = (t && Array.isArray(t.chapters)) ? t.chapters : [];
+      const body = chapters
+        .map((c) => (c.title ? c.title + '\n\n' : '') + (c.text || ''))
+        .join('\n\n\n')
+        .trim();
+      if (!body) throw new Error('这本书还没有已下载的正文可导出，请先缓存正文');
+      buf = Buffer.from(body, 'utf8');
     }
     if (!buf) throw new Error('没有可写入的内容');
     fs.writeFileSync(out, buf);
@@ -2187,9 +2257,8 @@ function buildMenu(labels) {
     {
       label: t('menu.file', '文件'),
       submenu: [
-        { label: t('menu.importBook', '导入图书…'), accelerator: 'CmdOrCtrl+O', click: () => sendToRenderer('menu:action', 'import-book') },
-        { label: t('menu.importText', '导入文本…'), accelerator: 'CmdOrCtrl+Shift+O', click: () => sendToRenderer('menu:action', 'import-text') },
-        { label: t('menu.importAudio', '导入语音…'), click: () => sendToRenderer('menu:action', 'import-audio') },
+        /* v1.19.0（#7/#8）：导入统一为「导入文件」，取消「导入语音」入口 */
+        { label: t('menu.importFile', '导入文件…'), accelerator: 'CmdOrCtrl+O', click: () => sendToRenderer('menu:action', 'import-file') },
         { type: 'separator' },
         { label: t('menu.importSource', '导入书源…'), accelerator: 'CmdOrCtrl+Shift+S', click: () => sendToRenderer('menu:action', 'import-source') },
         { type: 'separator' },
@@ -2306,7 +2375,35 @@ if (TESTING) {
   } catch (_) { /* 建不出来就退回默认路径，最坏情况是测试污染书库 */ }
 }
 
-const appRoot = path.join(app.getPath('userData'), 'library');
+/*
+ * v1.19.0（#5）：资料库位置可自定义。
+ *
+ * 默认资料库在 <userData>/library。用户可以把它迁到任意目录（比如大容量
+ * 外置盘、同步盘）。自定义路径记在 <userData>/data-location.json —— 必须
+ * 独立于资料库本身，否则「库在哪」这件事就得先知道「库在哪」才能读到，
+ * 成了死循环。测试态（沙箱）永远用默认位置，不读这个配置。
+ */
+const DATA_LOC_FILE = path.join(app.getPath('userData'), 'data-location.json');
+const DEFAULT_DATA_ROOT = path.join(app.getPath('userData'), 'library');
+
+function readCustomDataRoot() {
+  if (TESTING) return '';
+  try {
+    const j = JSON.parse(fs.readFileSync(DATA_LOC_FILE, 'utf8'));
+    const dir = String(j && j.libraryDir || '').trim();
+    /* 自定义目录必须真实存在且是目录，否则回落默认（盘拔了也不至于打不开） */
+    if (dir && fs.existsSync(dir) && fs.statSync(dir).isDirectory()) return dir;
+  } catch (_) { /* 没配置 / 读不动就用默认 */ }
+  return '';
+}
+function writeCustomDataRoot(dir) {
+  try {
+    if (dir) fs.writeFileSync(DATA_LOC_FILE, JSON.stringify({ libraryDir: dir }, null, 2), 'utf8');
+    else { try { fs.unlinkSync(DATA_LOC_FILE); } catch (_) {} }
+  } catch (_) {}
+}
+
+let appRoot = readCustomDataRoot() || DEFAULT_DATA_ROOT;
 
 /* 自动化验证入口（仅在设置对应环境变量时启用，正常启动完全不受影响）
    FOLIO_SMOKE=1   运行 .devtools/smoke.js 的功能断言，退出码非 0 表示有用例失败

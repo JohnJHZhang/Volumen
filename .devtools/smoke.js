@@ -555,7 +555,8 @@ async function run(win) {
     return out;
   })()`);
   log('toolbar menus open (import/sort/filter)',
-    menuRes.import.open && menuRes.import.items >= 3 &&
+    /* v1.19.0（#7）：导入入口合并为「导入文件」+「导入书源」，共 2 项 */
+    menuRes.import.open && menuRes.import.items >= 2 &&
     menuRes.sort.open && menuRes.filter.open,
     `import ${menuRes.import.items} items [${(menuRes.import.labels || []).join(',')}] sort=${menuRes.sort.open} filter=${menuRes.filter.open}`);
 
@@ -2996,8 +2997,8 @@ async function run(win) {
   log('v1.17.3 maker: 制作器面板（输入 / 生成 / 步骤区）都在',
     !mk1173.error && mk1173.hasSteps && mk1173.hasUrl && mk1173.hasGo,
     mk1173.error || `steps=${mk1173.hasSteps} url=${mk1173.hasUrl} go=${mk1173.hasGo}`);
-  log('v1.17.3 version: 侧栏版本号显示 v1.18.1',
-    !mk1173.error && mk1173.version === 'v1.18.1', mk1173.error || mk1173.version);
+  log('v1.17.3 version: 侧栏版本号显示 v1.19.0',
+    !mk1173.error && mk1173.version === 'v1.19.0', mk1173.error || mk1173.version);
 
   /* ---------------- v1.18.0 书源批量操作 / 置顶 / 单源搜索 / 脚本登录 ---------------- */
   const b1180 = await js(`(async () => {

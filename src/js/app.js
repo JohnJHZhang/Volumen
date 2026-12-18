@@ -224,7 +224,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.18.1');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.19.0');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -450,8 +450,9 @@
 
     $('#btnFilter').addEventListener('click', (e) => {
       const cur = S.state.settings.filterType;
+      /* v1.19.0（#8）：取消「语音」类型筛选（音频统一归入有声书模块） */
       const items = [['all', 'filter.all'], ['book', 'filter.book'], ['text', 'filter.text'],
-        ['comic', 'filter.comic'], ['audio', 'filter.audio'], ['fav', 'filter.fav'], ['unread', 'filter.unread'],
+        ['comic', 'filter.comic'], ['fav', 'filter.fav'], ['unread', 'filter.unread'],
         ['reading', 'filter.reading'], ['done', 'filter.done']];
       UI.menu(e, items.map(([k, lk]) => ({
         label: t(lk), on: cur === k,
@@ -697,7 +698,7 @@
     const prev = window.I18N.get();
     window.I18N.set(code);
     const keys = ['menu.file', 'menu.edit', 'menu.view', 'menu.window', 'menu.help',
-      'menu.importBook', 'menu.importText', 'menu.importAudio', 'menu.importSource',
+      'menu.importFile', 'menu.importSource',
       'menu.settings', 'menu.about', 'menu.quit', 'menu.close', 'menu.services',
       'menu.hide', 'menu.hideOthers', 'menu.unhide', 'menu.undo', 'menu.redo',
       'menu.cut', 'menu.copy', 'menu.paste', 'menu.selectAll', 'menu.lib', 'menu.sources',
@@ -801,7 +802,7 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.18.1');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.19.0');
     /*
      * v1.14.0（#2）：版本更新检测。
      * 放在这里（而不是 init 一开头）是为了让书库渲染、字体加载先跑完；
@@ -842,9 +843,8 @@
     // 菜单动作
     window.folio.onMenu((action) => {
       switch (action) {
-        case 'import-book': LIB.importFiles('book'); break;
-        case 'import-text': LIB.importFiles('text'); break;
-        case 'import-audio': LIB.importFiles('audio'); break;
+        /* v1.19.0（#7/#8）：统一导入入口，取消「导入语音」 */
+        case 'import-file': LIB.importFiles('auto'); break;
         case 'import-source': SRC.focusImport(); break;
         case 'settings': App.goto('settings'); break;
         case 'goto-library': App.goto('library'); break;

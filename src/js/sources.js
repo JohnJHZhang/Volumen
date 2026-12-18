@@ -1471,13 +1471,16 @@
 
   /**
    * v1.10.0（#5）：判断一条在线结果是否已经在本机书库里。
-   * 先按「书名 + 作者」精确匹配，再退一步按书名匹配——同一本书从不同书源
-   * 抓来的链接不一样，用链接比对会漏判。
+   * v1.19.0（#9）：判定收紧 —— 同名同源（同链接/同来源）才算「已在书架」。
+   * 同名但来源不同时按钮仍可点，点击后走「同名替换」确认框（download() 里）。
+   * 这样用户既能一眼看到重复项，也有机会换源替换旧条目。
    */
   function isInShelf(r) {
     const name = String((r && r.name) || '').trim().toLowerCase();
     if (!name) return false;
     const author = String((r && r.author) || '').trim().toLowerCase();
+    const link = String((r && r.link) || '').trim();
+    const surl = String((r && r.sourceUrl) || '').trim();
     const books = S.books ? S.books() : [];
     for (const b of books) {
       if (!b) continue;
@@ -1486,6 +1489,11 @@
       /* 作者可比时要求也对上，避免同名不同书误判 */
       const ba = String(b.author || '').trim().toLowerCase();
       if (author && ba && ba !== author) continue;
+      /* v1.19.0（#9）：有链接信息时，必须是同一条来源链接才算「已加入」 */
+      if (link) {
+        if (String(b.link || '').trim() !== link) continue;
+        if (surl && String(b.sourceUrl || '').trim() && String(b.sourceUrl || '').trim() !== surl) continue;
+      }
       return true;
     }
     return false;
@@ -1931,20 +1939,17 @@
       }, btn, chapters);
     });
 
-    // 导出为 TXT 到指定目录
+    // 导出为 TXT 到指定目录（v1.19.0#2：先抓正文，导出完整内容而非只有章节标题）
     $('#dExport', box).addEventListener('click', async () => {
       if (blockDl()) return;
       const btn = $('#dExport', box);
-      const old = btn.textContent;
-      btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>`;
-      const r = await window.folio.saveToDir({
-        dir: dlCfg().dir,
-        filename: safeName(info2.name || book.name) + '.txt',
-        text: chapters.map((c) => c.title + '\n').join('\n'),
-      });
-      btn.disabled = false; btn.textContent = old;
-      if (r.ok) UI.toast(t('dl.downloaded', { path: r.data.path }));
-      else UI.toast(t('msg.err', { msg: r.error }), 'err');
+      /*
+       * 旧实现把 `chapters.map(c => c.title + '\n')` 当正文写出去，导出的
+       * TXT 里只有一串章节名、没有任何正文 —— 和「下载到本地却没内容」是
+       * 同一类问题的另一面。现在统一走 download() 的落盘路径：它会先抓正文、
+       * 落库，再由 net:saveToDir 按 bookId 导出「标题 + 正文」的完整 TXT。
+       */
+      await download(info2, btn, chapters, { toDir: true });
     });
   }
 
@@ -2133,6 +2138,34 @@
       restore();
       UI.toast(t('src.tocNoSource'), 'err');
       return;
+    }
+
+    /*
+     * v1.19.0（#9）：加入书架前检查同名书，弹窗询问是否替换。
+     * 只对「加入书架」路径生效（opts.toDir 只是落盘，不碰书架）。
+     * 替换 = 先删掉同名旧条目（含磁盘文件），再把新书入架；用户取消则中止，
+     * 不改变现有书架内容。同名不同 id 才算冲突（同 id 是同一条目，直接更新即可）。
+     */
+    if (!opts.toDir) {
+      const newTitle = String(book.name || book.title || '').trim();
+      const newAuthor = String(book.author || '').trim();
+      const same = newTitle && S.findSameTitle ? S.findSameTitle(newTitle, newAuthor, null) : null;
+      /* 同一来源同一链接就是同一条目（重复点「加入书架」更新正文），不算冲突 */
+      const sameEntry = same && String(same.link || '') === String(book.link || '')
+        && String(same.sourceUrl || '') === String(book.sourceUrl || '');
+      if (same && !sameEntry) {
+        const ok = await UI.confirm(t('src.sameNameReplace', {
+          name: same.title || newTitle,
+          old: [same.author, same.format].filter(Boolean).join(' · ') || t('card.unknown'),
+          nw: [newAuthor, book.sourceName || src.name || ''].filter(Boolean).join(' · '),
+        }), { ok: t('src.sameNameOk'), cancel: t('src.sameNameCancel') });
+        if (!ok) { restore(); return; }
+        /* 用户确认替换：先清掉旧条目（磁盘 + 索引） */
+        try {
+          if (window.LIB && LIB.purgeBook) await LIB.purgeBook(same.id);
+          else S.removeBooks([same.id]);
+        } catch (_) { S.removeBooks([same.id]); }
+      }
     }
 
     let chapters = chaptersPre;

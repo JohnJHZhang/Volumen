@@ -664,6 +664,15 @@
   async function refreshAbout() {
     const sys = S.state.sys;
     $('#dataRoot').textContent = sys.dataRoot || '—';
+    /* v1.19.0（#5）：资料库若迁到自定义位置，显示「恢复默认」入口 */
+    try {
+      const loc = await window.folio.dataLocation();
+      if (loc && loc.ok && loc.data) {
+        $('#dataRoot').textContent = loc.data.current || sys.dataRoot || '—';
+        const reset = $('#btnResetRoot');
+        if (reset) reset.classList.toggle('hide', !loc.data.isCustom);
+      }
+    } catch (_) { /* 取不到就维持 sys.dataRoot */ }
     $('#aboutVer').textContent = 'v' + (sys.version || '1.4.0');
     const rows = [
       ['set.version', 'v' + (sys.version || '1.4.0')],
@@ -868,6 +877,28 @@
 
     /* 存储 */
     $('#btnRevealRoot').addEventListener('click', () => window.folio.openPath(S.state.sys.dataRoot || ''));
+    /* v1.19.0（#5）：更改资料库位置 —— 选目录 → 迁移 → 提示重启 */
+    $('#btnChangeRoot').addEventListener('click', async () => {
+      const dir = await window.folio.pickDir({ title: t('set.dataRoot.change') });
+      if (!dir) return;
+      const ok = await UI.confirm(t('set.dataRoot.confirm', { dir }));
+      if (!ok) return;
+      UI.toast(t('set.dataRoot.moving'));
+      const r = await window.folio.setDataLocation(dir);
+      if (!r.ok) { UI.toast(t('msg.err', { msg: r.error }), 'err'); return; }
+      const relaunch = await UI.confirm(
+        (r.data && r.data.adopted ? t('set.dataRoot.adopted') : t('set.dataRoot.moved', { dir: (r.data && r.data.dir) || dir }))
+        + '\n\n' + t('set.dataRoot.restartHint'));
+      if (relaunch) window.folio.relaunchApp();
+    });
+    $('#btnResetRoot').addEventListener('click', async () => {
+      const ok = await UI.confirm(t('set.dataRoot.resetConfirm'));
+      if (!ok) return;
+      const r = await window.folio.resetDataLocation();
+      if (!r.ok) { UI.toast(t('msg.err', { msg: r.error }), 'err'); return; }
+      const relaunch = await UI.confirm(t('set.dataRoot.restartHint'));
+      if (relaunch) window.folio.relaunchApp();
+    });
     $('#btnClearTmp').addEventListener('click', async () => {
       const r = await window.folio.clearTmp();
       if (r.ok) {

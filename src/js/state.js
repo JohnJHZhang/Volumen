@@ -170,8 +170,38 @@
     migrateFonts();
     migrateSearchCfg();
     migrateShelfModules();
+    migrateAudioItems();
     state.ready = true;
     return state;
+  }
+
+  /**
+   * v1.19.0（#8）：取消「导入语音」模块与阅读器里的音频播放界面。
+   * 历史遗留的 type='audio' 单集条目如果不迁移，就会变成「打不开、播不了」的孤儿
+   * （阅读器不再有音频播放分支）。这里把每条 audio 转成等价的有声书（单轨）：
+   * 补 tracks 数组，让 AB.open 能直接播；type 改为 audiobook 后也会出现在
+   * 有声书模块里，与新的导入路径一致。
+   */
+  function migrateAudioItems() {
+    const arr = state.index.books || [];
+    let changed = false;
+    arr.forEach((b) => {
+      if (!b || b.type !== 'audio') return;
+      const rel = b.relPath || b.rel || '';
+      if (!Array.isArray(b.tracks) || !b.tracks.length) {
+        b.tracks = rel ? [{
+          title: b.title || '音频',
+          rel,
+          url: '',
+          bytes: b.bytes || 0,
+          ext: String(b.format || '').toUpperCase(),
+          origin: b.origin || '',
+        }] : [];
+      }
+      b.type = 'audiobook';
+      changed = true;
+    });
+    if (changed) save();
   }
 
   /**
@@ -768,10 +798,34 @@
     return list;
   }
 
+  /**
+   * v1.19.0（#9）：查找与给定书名同名的已有条目（用于「加入书架时提示是否替换」）。
+   *
+   * 匹配规则：书名归一（去首尾空白、忽略大小写）后完全相同即算同名。
+   * 如果调用方能给出作者，则优先返回作者也一致的那一条；没有作者信息时，
+   * 退回第一条同名条目——用户要的是「同名提醒」，宁可多提醒也别漏。
+   * 排除 excludeId（避免「自己更新自己」被当成同名冲突）。
+   */
+  function findSameTitle(title, author, excludeId) {
+    const nm = String(title || '').trim().toLowerCase();
+    if (!nm) return null;
+    const au = String(author || '').trim().toLowerCase();
+    const list = (state.index.books || []).filter((b) => b && b.id !== excludeId);
+    let fallback = null;
+    for (const b of list) {
+      if (String(b.title || '').trim().toLowerCase() !== nm) continue;
+      if (!fallback) fallback = b;
+      if (!au) return b;
+      const ba = String(b.author || '').trim().toLowerCase();
+      if (ba && ba === au) return b;
+    }
+    return fallback;
+  }
+
   window.S = {
     state, DEFAULT_SETTINGS, deepMerge,
     load, save, saveNow, saveSettings,
-    books, findBook, shelves, shelfBookCount,
+    books, findBook, findSameTitle, shelves, shelfBookCount,
     shelvesOf, shelfBelongsTo, moduleOfBook, GROUP_MODULES,
     upsertBook, removeBooks, toggleFavorite, setProgress,
     privacyHasPassword, privacyUnlocked, setPrivacyPassword, checkPrivacyPassword,
