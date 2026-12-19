@@ -353,9 +353,22 @@
   }
 
   function upsertBook(book) {
-    const i = state.index.books.findIndex((b) => b.id === book.id);
-    if (i >= 0) state.index.books[i] = Object.assign({}, state.index.books[i], book);
-    else state.index.books.unshift(book);
+    /*
+     * v1.19.2（#3）：过滤值为 undefined 的键。
+     * 以前 `Object.assign({}, old, patch)` 里 patch 的 undefined 会覆盖旧值，
+     * 而 JSON.stringify 会把值为 undefined 的键直接丢掉 —— 一次合并就把
+     * 书名（或作者等字段）永久抹掉，书架上那本书从此只剩格式标签。
+     * 这里只合并「明确有值」的字段，旧值不会被 undefined 冲掉。
+     */
+    const clean = {};
+    if (book && typeof book === 'object') {
+      for (const k of Object.keys(book)) {
+        if (book[k] !== undefined) clean[k] = book[k];
+      }
+    }
+    const i = state.index.books.findIndex((b) => b.id === clean.id);
+    if (i >= 0) state.index.books[i] = Object.assign({}, state.index.books[i], clean);
+    else state.index.books.unshift(clean);
     save();
   }
 

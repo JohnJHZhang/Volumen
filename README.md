@@ -8,12 +8,12 @@
 
 整个应用**不依赖任何第三方运行时库**——EPUB 解析、ZIP 解包与打包、PDF 图像流提取、HTML 选择器引擎、编码嗅探、章节切分、MOBI 解析与格式转换、SMTP 客户端、WebDAV 客户端全部自研，安装包即开即用。它还内嵌了 6 款开源或免费商用字体，不依赖用户系统里装了什么字。
 
-- **当前版本**：1.19.1
+- **当前版本**：1.19.2
 - **支持平台**：macOS 11.0+（Apple Silicon / Intel）、Windows 10+（64 位）
 - **界面语言**：简体中文 · 繁體中文 · English · 한국어 · 日本語
 - **设计基调**：首页为 IT 遥测看板风格，内容页保持 Apple 简约风格
 - **仓库**：[github.com/JohnJHZhang/Volumen](https://github.com/JohnJHZhang/Volumen)（原 `Folio`，GitHub 会自动重定向）
-- **下载**：[Releases](https://github.com/JohnJHZhang/Volumen/releases) · [变更记录](RELEASE-v1.19.1.md)
+- **下载**：[Releases](https://github.com/JohnJHZhang/Volumen/releases) · [变更记录](RELEASE-v1.19.2.md)
 
 ---
 
@@ -795,6 +795,19 @@ gh api -X PATCH repos/<owner>/<repo>/releases/assets/<id> -f name="Volumen-<vers
 | 4 | 修复 | 第一版主目录识别不完整 | `findTocLink` 跳过指向自身的链接 + 补「从头开始 / 完整目录」文案；`probeToc` 全部候选按章节特征打分择优；`verifyChain` 预览块阈值放宽为「链接页更多就采信」 |
 | 5 | 修复 | 导出规则 `##{...}` 选项段位置错乱 | `legadoize` 先摘 `##{"webView":true}`，转换完再补回串尾，不再导出 `@css:#content##{...}@html` |
 | 6 | 验证 | 回归与单测 | `scripts/verify-1.19.1.js` **46 项**全 PASS；`check-extract` 95/95；`check-engine` 97/102（与基线一致）；`verify-1.19.0.js` 51/56（5 项版本号断言按预期变更）；大灰狼 mock e2e 18/18 |
+
+---
+
+### 47. v1.19.2 变更速览
+
+修订号更新：修阅读器目录第一章点不动、在线书源正文显示「（本章内容为空）」、书架中在线书源书籍不显示书名三处异常。
+
+| # | 类型 | 项目 | 详情 |
+| --- | --- | --- | --- |
+| 1 | 修复 | 目录第一章点不动 | 根因是 Electron 拖拽区穿透全屏覆盖层：`.sidebar`/`.brand`/`.toolbar` 的 drag 盒在阅读器打开后仍在 DOM 里，目录面板左上角（目录头 + 第一章）落在拖拽区内被吞掉点击。`.reader` 与 `.comic/.abook/.privlock/.menu/.scrim/.sheet/.rd-pop/.rd-selbar/.job` 统一声明 `-webkit-app-region: no-drag`（顶栏 `.rd-bar`/`.cm-bar`/`.ab-bar` 自身仍保留 drag）；`.rd-toc-item` cursor 改 pointer；reader.js 目录点击改容器 `pointerdown` 事件委托 + 新增 `syncToc()` 统一高亮/滚动，`lastChapter` 脏数据归一化 |
+| 2 | 修复 | 正文显示「（本章内容为空）」 | ① 引擎 `fetchChapter` 先剥 `rule.content` 选项段（`##{...}`），`CONTENT_FALLBACKS` 补 `#nr1@html` 等，新增 `contentLoosePick` 文本块兜底，有渲染能力时按需 `fetchRendered` 重试，抽不到正文抛错不再静默返回空串；② 主进程统一占位符判定 `PLACEHOLDER_RE` / `isPlaceholder`：`book:chapter` 把占位符当空、`book:fetchChapter` 遇占位符重抓且不写占位符、`net:downloadBook` 把占位符章节视为未抓取并补存 `url`，缺 `url` 时 `resolveChapterUrl` 按目录标题回补地址；③ reader `needFetch` 视占位符为空正文；④ 空目录规则兜底改为评估全部候选按有效章节数择优，并剔除「最新章节」预览块分组（`dropTocPreviewGroups`），`chapter-order` 支持括号编号并放宽短篇预览块首项门槛，目录不再停在 `06,05,04,01,02,03`；⑤ maker `probeToc` 剔除预览块与同模板推荐书链接，正文渲染痕迹计入 `rendered` |
+| 3 | 修复 | 在线书源书籍不显示书名 | `net:downloadBook` 书名按 `name`/`title` 双字段兜底，`author`/`sourceName`/`sourceId` 一并兜底；`LIB.downloadNet` 同时传 `name` 与 `title`；`S.upsertBook` 过滤 `undefined`（不再覆盖旧字段）；渲染层统一 `bookTitle(b)` 兜底「未命名」；新增 `LIB.backfillTitles()` 启动时用 `sourceDetail` 回填历史无书名条目；`net:addToShelf` 书名兜底 |
+| 4 | 验证 | 回归与单测 | `scripts/verify-1.19.2.js` **51 项**全 PASS；`verify-1.19.1.js` 41/46、`verify-1.19.0.js` 51/56、`verify-1.18.1.js` 57/62、`verify-1.18.0.js` 53/56、`verify-1.17.3.js` 58/61、`verify-1.17.2.js` 69/72（失败项均为旧版本号断言按预期变更）；真实站点 `http://m.diyibanzhu3.online/` 实测空规则书源：目录 6 章（01→06）、正文 2359 字；Electron 探针验证阅读器目录第一章可点、历史无书名条目自动回填 |
 
 ---
 

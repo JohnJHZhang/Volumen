@@ -1536,6 +1536,21 @@ input[type="range"]::-webkit-slider-thumb {
   background: var(--rd-bg, #fbfbf9);
   color: var(--rd-fg, #26262a);
   transition: background .3s var(--ease), color .3s var(--ease);
+  /*
+   * v1.19.2（#1）：全屏覆盖层必须显式声明 no-drag。
+   * Chromium 的窗口拖拽区是「DOM 中所有 drag 盒减去 no-drag 盒」的并集，
+   * 后绘制的 fixed 覆盖层不会自动抵消底层的 drag 区域。底下的 .sidebar
+   * （含 .brand 拖拽块 x≈12–226 / y≈38–116）与 .toolbar（y≈38–98）在阅读器
+   * 打开后仍留在 DOM 里，于是盖在它们上方的目录面板左上角（目录头 + 第一章）
+   * 被拖拽区吞掉点击 —— 表现为「目录第一章点不动，第二章起正常」。
+   * 这里连同其它覆盖层一并声明 no-drag；各顶栏（.rd-bar/.cm-bar/.ab-bar）
+   * 在自己的规则里仍保留 drag，不受影响。
+   */
+  -webkit-app-region: no-drag;
+}
+/* 全屏覆盖层统一不参与窗口拖拽（顶栏内部另行显式声明 drag） */
+.comic, .abook, .privlock, .menu, .scrim, .sheet, .rd-pop, .rd-selbar, .job {
+  -webkit-app-region: no-drag;
 }
 .reader.on { display: flex; flex-direction: column; animation: rfade .26s var(--ease); }
 @keyframes rfade { from { opacity: 0; transform: scale(.995); } }
@@ -1605,7 +1620,7 @@ input[type="range"]::-webkit-slider-thumb {
   padding: 6px 9px; border-radius: 6px; font-size: 12px;
   color: var(--rd-fg); opacity: .72;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  cursor: default;
+  cursor: pointer;
 }
 .rd-toc-item:hover { background: rgba(128,128,128,.14); opacity: 1; }
 .rd-toc-item.on { background: rgba(128,128,128,.2); opacity: 1; font-weight: 560; }

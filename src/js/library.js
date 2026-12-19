@@ -148,6 +148,17 @@
   }
 
   /* ---------------- 网格 ---------------- */
+  /*
+   * v1.19.2（#3）：书名兜底。
+   * 历史版本把在线书源书籍的 title 合并成了 undefined（见 state.js upsertBook），
+   * 这些条目在 index.json 里已经没有 title 键，书架上只剩一个「NET」标签。
+   * 渲染层统一兜底成「未命名」，同时启动时用详情接口回填（见 backfillTitles）。
+   */
+  function bookTitle(b) {
+    const s = String((b && b.title) || '').trim();
+    return s || t('nav.untitled');
+  }
+
   function renderGrid(list) {
     const wrap = el('div', 'grid');
     for (const b of list) {
@@ -163,7 +174,7 @@
           ${prog > 0 ? `<div class="badge-progress"><i style="width:${prog}%"></i></div>` : ''}
         </div>
         <div class="c-text">
-          <div class="c-title">${esc(b.title)}</div>
+          <div class="c-title">${esc(bookTitle(b))}</div>
           <div class="c-sub">${metaLine(b) || '&nbsp;'}</div>
         </div>`;
       wrap.appendChild(c);
@@ -187,7 +198,7 @@
       r.innerHTML = `
         <div class="thumb">${coverInner(b)}</div>
         <div class="col-main">
-          <div class="r-title">${esc(b.title)}</div>
+          <div class="r-title">${esc(bookTitle(b))}</div>
           <div class="r-meta">${b.author ? `<span>${esc(b.author)}</span>` : ''}
             ${b.type === 'comic' && b.comic && b.comic.pageCount ? `<span>${fmtNum(b.comic.pageCount)} ${esc(t('comic.pages'))}</span>` : ''}
             ${b.chapters ? `<span>${t('card.chapters', { n: b.chapters })}</span>` : ''}
@@ -223,7 +234,7 @@
       r.dataset.id = b.id;
       r.innerHTML = `
         ${prog > 0 ? '<span class="cdot"></span>' : '<span class="cdot" style="opacity:0"></span>'}
-        <span class="ct">${esc(b.title)}</span>
+        <span class="ct">${esc(bookTitle(b))}</span>
         <span class="col-grip" data-edge="left" data-grip="author" title="${esc(t('tool.colResize'))}"></span>
         <span class="ca">${esc(b.author || '—')}</span>
         <span class="col-grip" data-edge="left" data-grip="words" title="${esc(t('tool.colResize'))}"></span>
@@ -277,7 +288,7 @@
       tr.dataset.id = b.id;
       tr.innerHTML = `
         <td><div class="t-flex"><div class="t-mini">${coverInner(b)}</div>
-          <div><div class="t-title">${esc(b.title)}</div>
+          <div><div class="t-title">${esc(bookTitle(b))}</div>
           <div style="font-size:10.5px;color:var(--text-3);margin-top:1px">${esc(b.format || '')}${b.favorite ? ' · ★' : ''}</div></div></div></td>
         <td style="color:var(--text-2)">${esc(b.author || '—')}</td>
         <td class="t-num">${b.words ? fmtNum(b.words) : '—'}</td>
@@ -966,7 +977,7 @@
 
     box.innerHTML = `
       <div class="d-cover">${coverInner(b)}</div>
-      <div class="d-title">${esc(b.title)}</div>
+      <div class="d-title">${esc(bookTitle(b))}</div>
       <div class="d-author">${esc(b.author || (b.type === 'text' ? t('type.text') : b.type === 'audio' ? t('type.audio') : b.type === 'comic' ? t('type.comic') : t('card.unknown')))}</div>
       <div class="d-chiprow">
         <span class="chip accent">${ICON.book}${esc(t('type.' + k))}</span>
@@ -1388,7 +1399,13 @@
       if (!chapters.length) throw new Error(t('follow.noChapters'));
       const r = await window.folio.downloadBook({
         source: src,
-        book: { title: b.title, author: b.author, cover: b.coverUrl, link: b.link, sourceUrl: b.sourceUrl },
+        /*
+         * v1.19.2（#3）：同时传 name 与 title。
+         * 主进程 net:downloadBook 返回的 book 用 name / title 双字段兜底，
+         * 老实现只传 title，主进程按 book.name 取值 → undefined，
+         * 合并回条目时把书架里这本书原有的书名覆盖成空。
+         */
+        book: { name: b.title, title: b.title, author: b.author, cover: b.coverUrl, link: b.link, sourceUrl: b.sourceUrl, sourceName: b.sourceName, sourceId: b.sourceId },
         chapters,
         concurrency: (S.state.settings.download || {}).concurrency || 4,
       });
@@ -1747,6 +1764,40 @@
     if (k === 'comic') window.CM.open(id);
     else if (k === 'audiobook') window.AB.open(id);
     else window.RD.open(id);
+  };
+  /**
+   * v1.19.2（#3）：历史条目回填书名。
+   *
+   * 旧版本在「下载全本」时会把在线书源书籍的 title 合并成 undefined，
+   * index.json 里这些条目已经没有 title 键（只剩 format:'NET'、author、link）。
+   * 渲染层兜底显示「未命名」，但用户要的是真书名：启动后在后台用
+   * sourceDetail（详情接口）把书名/作者补回来并写回索引。
+   * 只处理 title 为空、有 link、且能找回书源的条目；失败就跳过，不影响启动。
+   */
+  LIB.backfillTitles = async function () {
+    if (!window.folio || !window.folio.sourceDetail) return 0;
+    const books = S.state.index.books || [];
+    const missing = books.filter((b) => b && !String(b.title || '').trim() && b.link && b.format === 'NET');
+    if (!missing.length) return 0;
+    let fixed = 0;
+    for (const b of missing) {
+      try {
+        const src = (window.SRC && SRC.findSource)
+          ? SRC.findSource({ sourceId: b.sourceId, sourceUrl: b.sourceUrl, sourceName: b.sourceName })
+          : null;
+        if (!src) continue;
+        const r = await window.folio.sourceDetail(src, b.link);
+        const d = (r && r.ok && r.data) || null;
+        if (!d || !String(d.name || '').trim()) continue;
+        const patch = { id: b.id, title: String(d.name).trim() };
+        if (!String(b.author || '').trim() && d.author) patch.author = String(d.author).trim();
+        if (!String(b.intro || '').trim() && d.intro) patch.intro = String(d.intro).trim();
+        S.upsertBook(patch);
+        fixed += 1;
+      } catch (_) { /* 单个条目回填失败不影响其它条目 */ }
+    }
+    if (fixed) { try { LIB.render(); LIB.renderDetail(); } catch (_) {} }
+    return fixed;
   };
   window.LIB = LIB;
 })();

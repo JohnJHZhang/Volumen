@@ -168,7 +168,7 @@
 
     root.classList.add('on');
     document.body.style.overflow = 'hidden';
-    $('#rdTitle').textContent = b.title;
+    $('#rdTitle').textContent = String(b.title || '').trim() || t('nav.untitled');
     /*
      * v1.9.0：每次打开都把顶栏显出来。
      * 上一次关窗前可能停在「已隐藏」状态（hide 类没被清掉），
@@ -237,7 +237,10 @@
       /* 补齐后重新走一遍 open，这次就有章节了 */
       return RD.open(b.id);
     }
-    S.state.chapterIndex = clamp(b.lastChapter || 0, 0, Math.max(0, S.state.chapters.length - 1));
+    /* v1.19.2（#1）：lastChapter 可能是脏数据（字符串 / NaN / 越界），先归一化成整数 */
+    const rawLast = Number(b.lastChapter);
+    const lastIdx = Number.isFinite(rawLast) ? Math.trunc(rawLast) : 0;
+    S.state.chapterIndex = clamp(lastIdx, 0, Math.max(0, S.state.chapters.length - 1));
     renderToc();
     await RD.goChapter(S.state.chapterIndex, false);
     // v1.8.0：进入阅读界面即开始累计久读提醒的时长
@@ -255,9 +258,27 @@
     chapters.forEach((c, i) => {
       const n = el('div', 'rd-toc-item' + (i === S.state.chapterIndex ? ' on' : ''));
       n.textContent = c.title || t('reader.chapterN', { n: i + 1 });
-      n.addEventListener('click', () => RD.goChapter(i, true));
+      n.dataset.i = String(i);
       list.appendChild(n);
     });
+    /*
+     * v1.19.2（#1）：目录点击改成容器上的事件委托（pointerdown 触发）。
+     * 以前每个条目各绑一个 click —— 条目多时既慢，又依赖 mousedown/mouseup
+     * 落在同一元素上；用 pointerdown 在按下瞬间就切换章节，即使随后发生
+     * 微小位移/重绘也不会被判成「点了没反应」。
+     */
+    if (!list.dataset.bound) {
+      list.dataset.bound = '1';
+      list.addEventListener('pointerdown', (e) => {
+        if (e.button != null && e.button !== 0) return;
+        const it = e.target.closest('.rd-toc-item');
+        if (!it || !list.contains(it)) return;
+        const i = Number(it.dataset.i);
+        if (!Number.isFinite(i)) return;
+        e.preventDefault();
+        RD.goChapter(i, true);
+      });
+    }
     const cur = list.querySelector('.on');
     if (cur) cur.scrollIntoView({ block: 'nearest' });
   }
@@ -400,14 +421,33 @@
     if (!b) return;
     index = clamp(index, 0, Math.max(0, S.state.chapters.length - 1));
     S.state.chapterIndex = index;
+    /*
+     * v1.19.2（#1）：先同步目录高亮/滚动/进度，再加载正文。
+     * 以前高亮要等 await bookChapter 之后才更新：如果那次 IPC 慢或提前 return，
+     * 目录上看起来「点了没反应」；提前 return 的分支更是连高亮都不动。
+     */
+    const syncToc = () => {
+      U.$$('#rdTocList .rd-toc-item').forEach((n, i) => n.classList.toggle('on', i === index));
+      const cur = $('#rdTocList .on');
+      if (cur && typeof cur.scrollIntoView === 'function') cur.scrollIntoView({ block: 'nearest' });
+      updateProgress();
+    };
+    syncToc();
     const r = await window.folio.bookChapter(b.id, index);
     let data = (r.ok && r.data) || null;
     /*
      * v1.18.1（#3）：换源后目录已经换成新源的，但正文是按需抓的。
      * 翻到还没抓过正文的章节（text 为空 / 长度 0）时，用当前书源规则
      * 抓这一章并回写 books/<id>.json，用户感知就是"换源后接着读"。
+     *
+     * v1.19.2（#2）：历史版本抓不到正文时会写入「（本章内容为空）」等占位符，
+     * 老判断把非空占位符当成有效正文，于是这一章永远不再重抓。
+     * 这里把占位符一并视为「未抓取」。
      */
-    const needFetch = b.format === 'NET' && b.link && (!data || !String(data.text || '').trim());
+    const ph = /^（(?:本章内容为空|本章抓取失败[：:][^）]*|未抓取)）$/;
+    const bodyText = data ? String(data.text || '').trim() : '';
+    const needFetch = b.format === 'NET' && b.link
+      && (!data || !bodyText || ph.test(bodyText));
     if (needFetch && window.SRC && SRC.findSource) {
       const src = SRC.findSource({
         sourceId: b.sourceId, sourceUrl: b.sourceUrl, sourceName: b.sourceName,
@@ -434,17 +474,14 @@
         }
       }
     }
-    if (!data) { $('#rdText').textContent = t('reader.fetchFail', { msg: '章节不存在' }); return; }
+    if (!data) { $('#rdText').textContent = t('reader.fetchFail', { msg: '章节不存在' }); syncToc(); return; }
     /* 章节标题来自目录：即使 book:chapter 拿不到正文，也要显示当前章名 */
     const fallbackTitle = (S.state.chapters[index] && S.state.chapters[index].title) || '';
     $('#rdChTitle').textContent = data.title || fallbackTitle || (S.state.chapters.length > 1 ? t('reader.chapterN', { n: index + 1 }) : '');
     $('#rdText').textContent = data.text;
     $('#rdScroll').scrollTop = 0;
-    // 更新目录高亮
-    U.$$('#rdTocList .rd-toc-item').forEach((n, i) => n.classList.toggle('on', i === index));
-    const cur = $('#rdTocList .on');
-    if (cur) cur.scrollIntoView({ block: 'nearest' });
-    updateProgress();
+    // 更新目录高亮（v1.19.2：统一走 syncToc，早退分支也能同步）
+    syncToc();
   };
 
   RD.close = function () {

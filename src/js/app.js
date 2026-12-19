@@ -224,7 +224,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.19.1');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.19.2');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -802,7 +802,7 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.19.1');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.19.2');
     /*
      * v1.14.0（#2）：版本更新检测。
      * 放在这里（而不是 init 一开头）是为了让书库渲染、字体加载先跑完；
@@ -839,6 +839,12 @@
     LIB.renderDetail();
 
     if (!st.sidebarOpen) $('#app').classList.add('sidebar-collapsed');
+
+    /*
+     * v1.19.2（#3）：后台回填历史条目的缺失书名。
+     * 不 await：启动路径不被网络请求拖慢，回填完成后自行重绘。
+     */
+    if (LIB.backfillTitles) { try { LIB.backfillTitles(); } catch (_) {} }
 
     // 菜单动作
     window.folio.onMenu((action) => {

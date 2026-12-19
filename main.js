@@ -1035,6 +1035,23 @@ function registerIpc() {
   }
 
   /*
+   * v1.19.2（#2）：占位符判定。
+   *
+   * 老版本抓不到正文时，把 '（本章内容为空）' / '（本章抓取失败：…）' /
+   * '（未抓取）' 当作正文写进 books/<id>.json。阅读器看到非空文本就不再重抓，
+   * 于是这些章节永远停在占位符上 —— 用户看到的就是「本章内容为空」。
+   *
+   * 现在把这三类占位符统一认成「未抓取」：
+   *   - 落盘时不再写占位符（text 留空，保留 url，下次打开自动按需重抓）；
+   *   - 读取时把历史遗留的占位符也当空文本，触发重抓。
+   */
+  const PLACEHOLDER_RE = /^（(?:本章内容为空|本章抓取失败[：:][^）]*|未抓取)）$/;
+  function isPlaceholder(text) {
+    const s = String(text == null ? '' : text).trim();
+    return !s || PLACEHOLDER_RE.test(s);
+  }
+
+  /*
    * v1.18.1（#3）：换源后把新书源的章节目录落盘到 books/<id>.json。
    *
    * 旧实现换源只改书目里的 sourceId / link / chapters 数量，正文文件里
@@ -1062,6 +1079,28 @@ function registerIpc() {
   });
 
   /*
+   * v1.19.2（#2）：老版本落盘的章节只有 {title,text}、没有 url，
+   * 直接抛「该章节没有可抓取的地址」等于把历史书永久判死。
+   * 这里缺 url 时按「书源目录 → 标题匹配」把地址补回来（只补当前这一章），
+   * 补到就写回章节对象，下次不用再查。
+   */
+  const resolveChapterUrl = async (bookId, source, ch, index) => {
+    try {
+      const idx = store.loadIndex();
+      const b = (idx.books || []).find((x) => x.id === bookId);
+      const tocBase = String((b && (b.tocUrl || b.link)) || '').trim();
+      if (!tocBase || typeof engine.fetchToc !== 'function') return '';
+      const list = await withLegadoState(source, () => engine.fetchToc(source, tocBase));
+      const norm = (s) => String(s || '').replace(/\s+/g, '').replace(/\d{2}-\d{2}$/, '');
+      const want = norm(ch.title);
+      const hit = (list || []).find((c) => c && norm(c.title) === want)
+        || (list || []).find((c) => c && want && norm(c.title).includes(want))
+        || (list || [])[index];
+      return hit && hit.url ? String(hit.url).trim() : '';
+    } catch (_) { return ''; }
+  };
+
+  /*
    * v1.18.1（#3）：按目录下标抓取新源的章节正文并回写。
    *
    * 阅读器翻到「新源目录里、正文还没抓」的那一章时调用；抓到的正文写回
@@ -1078,30 +1117,32 @@ function registerIpc() {
     const ordered = store.loadBookTextOrdered(bookId);
     const ch = ordered && ordered.chapters && ordered.chapters[index];
     if (!ch) throw new Error('章节不存在');
-    if (ch.text && String(ch.text).trim() && !p.force) {
+    if (!isPlaceholder(ch.text) && !p.force) {
       return { title: ch.title, text: withClean(ch.text), cached: true };
     }
-    const url = String(p.url || ch.url || '').trim();
+    let url = String(p.url || ch.url || '').trim();
+    if (!url) url = await resolveChapterUrl(bookId, source, ch, index);
     if (!url) throw new Error('该章节没有可抓取的地址');
     /* v1.19.1：正文规则依赖 java.put/get 的 book_id 等，跨 IPC 要走缓存 */
     const r = await withLegadoState(source, () => engine.fetchChapter(source, url));
-    ch.url = url;
-    ch.text = r.content || '（本章内容为空）';
     /*
-     * 回写：以磁盘上的原始数组为准。排序出口是浅拷贝，正常情况下 ch 就是
-     * raw.chapters 里的同一个对象；若目录被重排过（预览重复项被折掉），
-     * 再按 title+url 找一次，避免把正文写到被丢弃的副本上。
+     * v1.19.2（#2）：抓不到正文时**不写占位符**，text 留空保留 url，
+     * 这样下次打开这一章还会再按需抓一次；只有真的拿到正文才落盘。
      */
+    const gotText = String(r.content || '');
+    ch.url = url;
+    ch.text = gotText;
+    /* 回写以磁盘原始数组为准；重排过的目录再按 title+url 找一次，避免写到被丢弃的副本 */
     if (raw && Array.isArray(raw.chapters)) {
       let target = raw.chapters[index];
       if (!target || target.title !== ch.title) {
         target = raw.chapters.find((c) => c && c.title === ch.title && (c.url || '') === url)
           || raw.chapters.find((c) => c && c.title === ch.title);
       }
-      if (target) { target.url = url; target.text = ch.text; }
+      if (target) { target.url = url; target.text = gotText; }
       store.saveBookText(bookId, raw.chapters);
     }
-    return { title: ch.title || r.title || '', text: withClean(ch.text), cached: false };
+    return { title: ch.title || r.title || '', text: withClean(gotText), cached: false };
   });
 
   handle('book:chapters', (bookId) => {
@@ -1127,9 +1168,14 @@ function registerIpc() {
     /* 取值必须走同一个排序出口，否则目录显示的顺序与正文对不上 */
     const t = store.loadBookTextOrdered(bookId);
     if (!t || !t.chapters || !t.chapters[index]) return null;
+    /*
+     * v1.19.2（#2）：历史数据里遗留的占位符（本章内容为空 / 抓取失败 / 未抓取）
+     * 一律按「没有正文」返回，阅读器据此触发按需重抓，而不是把占位符当正文。
+     */
+    const rawText = t.chapters[index].text;
     return {
       title: t.chapters[index].title,
-      text: withClean(t.chapters[index].text),
+      text: isPlaceholder(rawText) ? '' : withClean(rawText),
       total: t.chapters.length,
     };
   });
@@ -1768,16 +1814,28 @@ ${navItems}
     const existing = store.loadBookText(id);
     const out = existing ? existing.chapters.slice() : new Array(chapters.length).fill(null);
     let done = 0;
-    const queue = chapters.map((c, i) => ({ c, i })).filter((x) => !out[x.i]);
+    /*
+     * v1.19.2（#2）：已落盘的章节如果只有占位符（老版本抓不到正文时写入的
+     * 「（本章内容为空）」等），视为「未抓取」，这次重新抓。
+     */
+    const queue = chapters.map((c, i) => ({ c, i }))
+      .filter((x) => !out[x.i] || isPlaceholder(out[x.i].text));
 
     async function worker() {
       while (queue.length) {
         const { c, i } = queue.shift();
+        /*
+         * v1.19.2（#2/#3）：章节记录补存 url（老版本只存 {title,text}，导致
+         * 「按需重抓」时拿不到地址）；抓不到正文时 text 留空、不写占位符，
+         * 下次打开这一章会自动重抓。
+         */
+        const base = { title: c.title || '', url: String(c.url || '').trim() };
         try {
           const r = await withLegadoState(source, () => engine.fetchChapter(source, c.url));
-          out[i] = { title: c.title || r.title, text: r.content || '（本章内容为空）' };
+          const text = String((r && r.content) || '');
+          out[i] = { title: c.title || r.title || '', url: base.url, text };
         } catch (e) {
-          out[i] = { title: c.title, text: '（本章抓取失败：' + e.message + '）' };
+          out[i] = { title: c.title || '', url: base.url, text: '' };
         }
         done++;
         sendToRenderer('net:progress', { bookId: id, done, total: chapters.length });
@@ -1785,7 +1843,7 @@ ${navItems}
       }
     }
     await Promise.all(Array.from({ length: Math.min(concurrency, 8) }, worker));
-    const finalChapters = out.map((c, i) => c || { title: chapters[i].title, text: '（未抓取）' });
+    const finalChapters = out.map((c, i) => c || { title: chapters[i].title, url: String(chapters[i].url || '').trim(), text: '' });
     store.saveBookText(id, finalChapters);
 
     let cover = '', coverUrl = '';
@@ -1803,15 +1861,25 @@ ${navItems}
     return {
       book: {
         id, type: 'book', format: 'NET',
-        title: book.name, author: book.author, intro: book.intro || '',
+        /*
+         * v1.19.2（#3）：书名兜底。LIB.downloadNet 只传 book.title（不传 name），
+         * 老代码写死 `title: book.name` → undefined；返回后 LIB 用 Object.assign
+         * 合并，undefined 把原有 title 覆盖掉，书架上这本书就永远没有书名了。
+         * 这里按 name / title 双字段兜底，author / sourceName / sourceId 一并兜底。
+         */
+        title: book.name || book.title || '',
+        author: book.author || book.name || book.title || '',
+        intro: book.intro || '',
         cover, coverUrl, chapters: finalChapters.length,
         words: textlib.countWords(finalChapters.map((c) => c.text).join('')),
-        sizeLabel: '在线书源', sourceName: book.sourceName,
-        sourceUrl: book.sourceUrl, link: book.link, sourceId: source.name,
+        sizeLabel: '在线书源',
+        sourceName: book.sourceName || (source && source.name) || '',
+        sourceUrl: book.sourceUrl || (source && (source.bookSourceUrl || source.url)) || '',
+        link: book.link, sourceId: (source && (source.id || source.name)) || '',
         addedAt: Date.now(), progress: 0, lastChapter: 0,
         favorite: false, shelfId: null, tags: [],
       },
-      chapters: finalChapters.map((c, i) => ({ index: i, title: c.title })),
+      chapters: finalChapters.map((c, i) => ({ index: i, title: c.title, url: c.url })),
     };
   });
 
