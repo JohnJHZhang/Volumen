@@ -76,7 +76,7 @@
 - `scripts/verify-1.19.4.js`：**61 项**全 PASS（A 范围解析/排序/TXT 切章、B 目录拖宽、C 隐私详情+自动锁、D 封面兜底、E 版本号 1.19.4）。
 - 运行时 UI 验证（`.devtools/verify-1.19.4-ui.js`，经 `FOLIO_UI_VERIFY=1` 入口）：**24 项**全 PASS——目录拖宽钳制与持久化、隐私空间单击出详情、锁定清详情、切书架不暴露隐私详情、封面失败替换 `.gen-cover`、隐私空间网格默认封面。
 - Electron 冒烟：`TOTAL 219 · PASS 219 · FAIL 0`。
-- 旧验证脚本回归：`verify-1.19.3.js` 77/81，失败项均为版本号断言按预期变更。
+- 旧验证脚本回归：`verify-1.19.3.js` 76/81，5 项失败均为版本号断言按预期变更。
 - 重新打包 macOS（x64 / arm64 dmg）与 Windows（x64 portable exe），安装包不含测试数据；旧版 `1.19.3` 安装包已删除。
 - 发布资产（ASCII 名）：`Volumen-1.19.4-mac-x64.dmg`、`Volumen-1.19.4-mac-arm64.dmg`、`Volumen-1.19.4-win-x64.exe`；本地构建产物仍为中文名 `竹卷-1.19.4.dmg` / `竹卷-1.19.4-arm64.dmg` / `竹卷 1.19.4.exe`。
 - 安装包 `app.asar` 顶层仅含 `assets` / `lib` / `src` / `main.js` / `preload.js` / `package.json`（`version: 1.19.4`），无 `.devtools`、`scripts`、`RELEASE-*.md` 与测试夹具。
