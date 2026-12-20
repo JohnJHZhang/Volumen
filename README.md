@@ -8,12 +8,12 @@
 
 整个应用**不依赖任何第三方运行时库**——EPUB 解析、ZIP 解包与打包、PDF 图像流提取、HTML 选择器引擎、编码嗅探、章节切分、MOBI 解析与格式转换、SMTP 客户端、WebDAV 客户端全部自研，安装包即开即用。它还内嵌了 6 款开源或免费商用字体，不依赖用户系统里装了什么字。
 
-- **当前版本**：1.19.3
+- **当前版本**：1.19.4
 - **支持平台**：macOS 11.0+（Apple Silicon / Intel）、Windows 10+（64 位）
 - **界面语言**：简体中文 · 繁體中文 · English · 한국어 · 日本語
 - **设计基调**：首页为 IT 遥测看板风格，内容页保持 Apple 简约风格
 - **仓库**：[github.com/JohnJHZhang/Volumen](https://github.com/JohnJHZhang/Volumen)（原 `Folio`，GitHub 会自动重定向）
-- **下载**：[Releases](https://github.com/JohnJHZhang/Volumen/releases) · [变更记录](RELEASE-v1.19.3.md)
+- **下载**：[Releases](https://github.com/JohnJHZhang/Volumen/releases) · [变更记录](RELEASE-v1.19.4.md)
 
 ---
 

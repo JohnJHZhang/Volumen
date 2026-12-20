@@ -169,7 +169,43 @@
     render();
   }
 
-  /* ---------- 视图渲染 ---------- */
+  /*
+   * v1.19.4（#3）：离开隐私空间模块 5 分钟后自动锁定。
+   *
+   * 触发点只有 App.goto —— 每次切视图都会调用；在隐私空间里待着不会
+   * 重置这个计时器（离开那一刻才起表），计时到点后调用 S.lockPrivacy()
+   * 并重绘隐私空间（若用户已切回隐私空间，则显示锁屏）。
+   *
+   * 取消时机：回到隐私空间视图、或手动锁定 / 重置密码时。
+   */
+  const AUTO_LOCK_MS = 5 * 60 * 1000;
+  let autoLockTimer = null;
+
+  function clearAutoLock() {
+    if (autoLockTimer) { clearTimeout(autoLockTimer); autoLockTimer = null; }
+  }
+
+  /** 由 App.goto 在每次切换视图后调用：离开 privacy 起表，回到 privacy 撤表 */
+  function onViewChange(view) {
+    if (view === 'privacy') { clearAutoLock(); return; }
+    if (!S.privacyHasPassword() || !S.privacyUnlocked()) { clearAutoLock(); return; }
+    if (autoLockTimer) return;   // 已经在倒计时，不重复起表
+    autoLockTimer = setTimeout(() => {
+      autoLockTimer = null;
+      if (!S.privacyHasPassword() || !S.privacyUnlocked()) return;
+      S.lockPrivacy();
+      if (S.state.detailId) {
+        const b = S.findBook(S.state.detailId);
+        if (b && b.private) {
+          S.state.detailId = null;
+          if (window.LIB && LIB.renderDetail) LIB.renderDetail();
+        }
+      }
+      if (window.PRIV) render();
+      UI.toast(t('privacy.locked'));
+    }, AUTO_LOCK_MS);
+  }
+
 
   /* v1.9.0：隐私空间的显示偏好，跟随隐私空间自己的记录，不与书架共用 */
   const SORTS = [
@@ -247,10 +283,22 @@
     return out;
   }
 
+  /*
+   * v1.19.4（#4）：隐私空间封面兜底。
+   * 旧实现只认 b.cover（本地相对路径），且没有 onerror 兜底：
+   *   - 条目只有 coverUrl（网络书源 / 导入后回填的条目）时直接走默认封面；
+   *   - 本地封面文件丢失时 <img> 破图，卡片上一片空白。
+   * 现在优先 coverUrl / cover 拼 folio-file 地址，加载失败（或没有封面）
+   * 一律回落到程序化默认封面 genCoverHTML。
+   */
   function coverOf(b) {
-    return b.cover
-      ? `<img src="folio-file:///${encodeURI(String(b.cover).replace(/\\/g, '/'))}" alt="">`
-      : U.genCoverHTML(b, 'sm');
+    let src = '';
+    if (b.coverUrl) src = String(b.coverUrl);
+    else if (b.cover) src = 'folio-file:///' + encodeURI(String(b.cover).replace(/\\/g, '/'));
+    if (!src) return U.genCoverHTML(b, 'sm');
+    return `<img src="${U.esc(src)}" alt="" loading="lazy"
+      data-fb="${U.esc(b.id || '')}"
+      onerror="this.style.display='none';if(window.LIB&&LIB.fallbackCover)LIB.fallbackCover(this)">`;
   }
 
   function cardHTML(b) {
@@ -378,6 +426,18 @@
     if (!el.view) return;
     const has = S.privacyHasPassword();
     const unlocked = S.privacyUnlocked();
+    /*
+     * v1.19.4（#3）：锁屏 / 未设密码时，详情面板不能还挂着隐私条目。
+     * 隐私空间锁定后清掉指向隐私条目的 detailId，右侧回到空态，
+     * 避免锁屏旁边还显示「刚看过的书」。
+     */
+    if ((!has || !unlocked) && S.state.detailId) {
+      const db = S.findBook(S.state.detailId);
+      if (db && db.private) {
+        S.state.detailId = null;
+        if (window.LIB && LIB.renderDetail) LIB.renderDetail();
+      }
+    }
     /* v1.8.1：隐私空间有自己的分组——当前选中的分组若不属于本模块则忽略 */
     if (S.state.shelfId && S.shelfBelongsTo && !S.shelfBelongsTo(S.state.shelfId, 'privacy')) {
       S.state.shelfId = null;
@@ -460,6 +520,15 @@
     else if (window.RD) RD.open(id);
   }
 
+  /*
+   * v1.19.4（#3）：隐私空间支持右侧查看书籍详情。
+   * 单击 = 选中并在右侧详情面板展示；双击 = 打开阅读（与书架一致）。
+   * 多选模式下点击仍是切换选中，不干扰批量操作。
+   */
+  function selectItem(id) {
+    if (window.LIB && LIB.select) LIB.select(id, false);
+  }
+
   /**
    * v1.17.0（#6）：当前隐私空间「看得见」的条目 id，供 LIB.selectAll 取用。
    *
@@ -497,6 +566,7 @@
 
     el.changeBtn && el.changeBtn.addEventListener('click', () => openDialog('change', () => render()));
     el.lockBtn && el.lockBtn.addEventListener('click', () => {
+      clearAutoLock();
       S.lockPrivacy();
       UI.toast(t('privacy.locked'));
       render();
@@ -556,8 +626,8 @@
     }
 
     /*
-     * v1.9.0：四种视图的行容器都是 [data-id]，这里统一用 data-id 取条目，
-     * 不再只认 .pv-card —— 否则切到列表/紧凑/表格后点击就没有反应了。
+     * v1.19.4（#3）：隐私空间单击 = 选中并在右侧看详情（与书架一致），
+     * 双击才打开阅读。旧实现单击直接 openItem，没有机会看到详情面板。
      */
     el.body && el.body.addEventListener('click', (e) => {
       const host = e.target.closest('[data-id]');
@@ -574,7 +644,22 @@
         LIB.syncSelection();
         return;
       }
+      selectItem(host.dataset.id);
+    });
+
+    /* v1.19.4（#3）：双击打开阅读（与书架一致） */
+    el.body && el.body.addEventListener('dblclick', (e) => {
+      const host = e.target.closest('[data-id]');
+      if (!host || e.target.closest('[data-gshelf]')) return;
+      if (S.state.selectMode) return;
       openItem(host.dataset.id);
+    });
+
+    /* 点隐私空间空白处取消选中，详情面板回到空态 */
+    el.body && el.body.addEventListener('click', (e) => {
+      if (e.target.closest('[data-id]') || e.target.closest('[data-gshelf]')) return;
+      if (S.state.selectMode) return;
+      if (window.LIB && LIB.clearSelection) LIB.clearSelection();
     });
 
     el.body && el.body.addEventListener('contextmenu', (e) => {
@@ -607,6 +692,8 @@
 
   window.PRIV = {
     init, render, visibleIds,
+    onViewChange, clearAutoLock,
+    AUTO_LOCK_MS,
     openDialog,
     isOpen: () => !!(el.lock && el.lock.classList.contains('on')),
     closeDialog,

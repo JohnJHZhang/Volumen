@@ -24,13 +24,46 @@
     return bits.join(' · ');
   }
 
+  /*
+   * v1.19.4（#4）：封面兜底。
+   * 条目有内嵌/远程封面地址（coverUrl）时用 <img>，但加载失败（文件丢失、
+   * 路径失效、网络书源封面 404）时旧实现只把 img 藏起来，留下一个空壳
+   * （.cover-wrap.noimg）—— 用户看到的是空白占位。现在 onerror 直接替换成
+   * 程序化默认封面（与无封面条目同一套 genCoverHTML），保证卡片/详情/列表
+   * 任何位置都永远有一张可见的封面。
+   *
+   * 注意：不能把 genCoverHTML 直接塞进 onerror 内联属性（引号/HTML 嵌套易错），
+   * 所以用 data-fb 标记 + 全局委托（见 bindCoverFallback）在捕获阶段统一替换。
+   */
   function coverInner(item) {
     if (item.coverUrl) {
       return `<img src="${esc(item.coverUrl)}" alt="" loading="lazy"
-        onerror="this.style.display='none';this.parentNode.classList.add('noimg')">`;
+        data-fb="${esc(item.id || '')}"
+        onerror="this.style.display='none';this.parentNode.classList.add('noimg');if(window.LIB&&LIB.fallbackCover)LIB.fallbackCover(this)">`;
     }
     return genCoverHTML(item);
   }
+
+  /**
+   * v1.19.4（#4）：把加载失败的 <img> 替换成默认封面。
+   * 详情面板 / 列表 / 网格 / 表格 / 隐私空间 都通过这里兜底。
+   */
+  LIB.fallbackCover = function (img) {
+    if (!img || !img.parentNode) return;
+    const host = img.parentNode;
+    if (host.querySelector('.gen-cover')) return;   // 已经替换过，避免重复
+    const id = img.getAttribute('data-fb') || '';
+    const b = id ? S.findBook(id) : null;
+    const item = b || { id: id || 'x', title: img.getAttribute('alt') || '', author: '' };
+    const html = genCoverHTML(item);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = html;
+    const node = wrap.firstElementChild;
+    if (node) {
+      host.classList.remove('noimg');
+      img.replaceWith(node);
+    }
+  };
 
   function typeBadge(item) {
     const k = typeKey(item);
@@ -580,6 +613,8 @@
   function listBody() {
     if (S.state.view === 'search') return $('#searchBody');
     if (S.state.view === 'comics') return $('#cmBody');
+    /* v1.19.4（#3）：隐私空间条目也走 LIB.select 选中，高亮要落到 #privBody */
+    if (S.state.view === 'privacy') return $('#privBody');
     return $('#libBody');
   }
 
@@ -911,6 +946,20 @@
   LIB.renderDetail = function () {
     const box = $('#detailBody');
     const b = S.state.detailId ? S.findBook(S.state.detailId) : null;
+    /*
+     * v1.19.4（#3）：隐私条目只在隐私空间视图显示详情。
+     * 从隐私空间切到书架 / 收藏 / 最近阅读等视图时，detailId 可能还指着
+     * 一条隐私书；若不拦，右侧就会在普通视图里暴露私密内容。
+     * 隐私空间未解锁时同理（render 已清理，这里兜底）。
+     */
+    if (b && b.private && S.state.view !== 'privacy') {
+      S.state.detailId = null;
+      box.innerHTML = '';
+      const d = el('div', 'd-empty');
+      d.innerHTML = `${ICON.panel}<div>${esc(t('detail.emptyHint'))}</div>`;
+      box.appendChild(d);
+      return;
+    }
     if (!b) {
       /*
        * v1.12.1（#1）：详情面板「未选中却仍显示上一本」的收口点。

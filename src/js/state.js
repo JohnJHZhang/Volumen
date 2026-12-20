@@ -53,6 +53,8 @@
     readerTheme: 'light',
     detailOpen: true,
     sidebarOpen: true,
+    /* v1.19.4（#2）：阅读器目录宽度（px，默认 266，可拖动 180–520） */
+    rdTocWidth: 266,
     // 隐私空间：passwordHash 为空表示未设密码
     privacy: { passwordHash: '', salt: '', locked: true, 
       /*

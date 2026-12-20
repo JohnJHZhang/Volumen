@@ -220,14 +220,20 @@
       || view === 'audiobooks' || view === 'comics' || view === 'search';
     const isHome = view === 'home';
     const noChrome = view === 'settings' || view === 'privacy';
-    // 详情面板只在书架类视图中出现
-    $('#detail').style.display = libraryish ? '' : 'none';
+    /*
+     * v1.19.4（#3）：隐私空间也要能看右侧详情。
+     * 隐私空间不在 libraryish 里（它有自己的锁屏与渲染），但 #detail 面板
+     * 必须跟着显示；未解锁时锁屏上没有可选中条目，详情面板自动回空态。
+     */
+    const showDetail = libraryish || view === 'privacy';
+    // 详情面板只在书架类视图与隐私空间中显示
+    $('#detail').style.display = showDetail ? '' : 'none';
     $('#viewSeg').classList.toggle('hide', !libraryish);
     $('#btnSort').classList.toggle('hide', !libraryish);
     $('#btnFilter').classList.toggle('hide', !libraryish);
     $('#btnImport').classList.toggle('hide', noChrome || isHome);
     if (isHome) { $('#viewSeg').classList.add('hide'); $('#btnSort').classList.add('hide'); $('#btnFilter').classList.add('hide'); }
-    $('#btnDetail').classList.toggle('hide', noChrome);
+    $('#btnDetail').classList.toggle('hide', noChrome && view !== 'privacy');
 
     /*
      * v1.10.0（#4）：模块内搜索框只在「书架 / 有声书 / 漫画 / 收藏 / 隐私空间」出现。
@@ -268,7 +274,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.19.3');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.19.4');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -304,6 +310,11 @@
      * 放在 goto 末尾统一收口，隐私空间（不走 LIB.render）也能跟上。
      */
     if (window.LIB && LIB.syncSelectAllBtn) LIB.syncSelectAllBtn();
+    /*
+     * v1.19.4（#3）：离开隐私空间起 5 分钟自动锁定计时；回到隐私空间撤表。
+     * 放在 goto 末尾、所有分支之后，保证任何切视图路径都会走到。
+     */
+    if (window.PRIV && PRIV.onViewChange) PRIV.onViewChange(view);
     $('#content').scrollTop = 0;
   };
 
@@ -855,7 +866,7 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.19.3');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.19.4');
     /*
      * v1.14.0（#2）：版本更新检测。
      * 放在这里（而不是 init 一开头）是为了让书库渲染、字体加载先跑完；

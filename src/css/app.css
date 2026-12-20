@@ -1616,9 +1616,32 @@ input[type="range"]::-webkit-slider-thumb {
   border-right: 1px solid var(--rd-line);
   background: var(--rd-panel);
   transition: width .24s var(--ease);
+  position: relative;
 }
-.rd-toc.on { width: 266px; }
-.rd-toc-inner { width: 266px; height: 100%; display: flex; flex-direction: column; }
+/*
+ * v1.19.4（#2）：目录宽度可由用户拖动调整（--rd-toc-w，默认 266px）。
+ * 宽度持久化在 settings.rdTocWidth，拖动时走 .rd-toc.dragging 取消过渡，
+ * 避免宽度动画跟手迟滞。
+ */
+.rd-toc.on { width: var(--rd-toc-w, 266px); }
+.rd-toc.dragging { transition: none; }
+.rd-toc-inner { width: var(--rd-toc-w, 266px); height: 100%; display: flex; flex-direction: column; }
+/*
+ * 拖拽手柄：贴在目录右边界，宽 6px，居中 1px 竖线；hover/拖动时高亮。
+ * 只在目录展开时出现（.rd-toc.on 时 display 生效），收起时不存在可拖区域。
+ */
+.rd-toc-grip {
+  display: none;
+  position: absolute; top: 0; right: 0; width: 6px; height: 100%;
+  cursor: col-resize; z-index: 4;
+  background: transparent;
+}
+.rd-toc-grip::after {
+  content: ''; position: absolute; top: 0; bottom: 0; right: 0;
+  width: 2px; background: transparent; transition: background .15s;
+}
+.rd-toc.on .rd-toc-grip { display: block; }
+.rd-toc-grip:hover::after, .rd-toc-grip.on::after { background: var(--accent, #7c6cff); }
 .rd-toc-head {
   padding: 13px 15px 9px; font-size: 10.5px; font-weight: 640;
   letter-spacing: .06em; text-transform: uppercase; color: var(--rd-dim);
@@ -2978,6 +3001,16 @@ input.ab-seek:disabled { opacity: .45; cursor: default; }
   background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E") center/12px no-repeat;
   box-shadow: 0 1px 4px rgba(0,0,0,.28);
 }
+/*
+ * v1.19.4（#3）：隐私空间的「当前查看」选中态（单击查看右侧详情）。
+ * 与多选态的 .picked 区分：.sel 是详情面板当前条目，.picked 是批量选中。
+ */
+.pv-card.sel .pv-cover {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 10px 26px rgba(0,0,0,.16);
+}
+.pv-card.sel .pv-nm { color: var(--accent); }
 .pv-cover {
   position: relative;
   width: 100%; aspect-ratio: 2 / 3;
@@ -3278,6 +3311,7 @@ input.ab-seek:disabled { opacity: .45; cursor: default; }
   background: var(--bg-sunken);
   display: grid; place-items: center;
   font-size: 10px; color: var(--text-3);
+  position: relative;   /* v1.19.4（#4）：让 .gen-cover 的绝对定位落在容器内 */
 }
 .ps-cv img { width: 100%; height: 100%; object-fit: cover; }
 .ps-m { flex: 1 1 auto; min-width: 0; }
@@ -3296,6 +3330,7 @@ input.ab-seek:disabled { opacity: .45; cursor: default; }
   border-radius: 6px; overflow: hidden;
   background: var(--bg-sunken);
   display: grid; place-items: center;
+  position: relative;   /* v1.19.4（#4）：同上，供 .gen-cover 定位 */
 }
 .dl-cv img { width: 100%; height: 100%; object-fit: cover; }
 .dl-info { flex: 1 1 auto; min-width: 0; }

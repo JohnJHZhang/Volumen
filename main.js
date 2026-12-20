@@ -2582,6 +2582,21 @@ app.whenReady().then(() => {
     });
   }
 
+  /*
+   * v1.19.4：运行时 UI 验证入口（仅开发态，FOLIO_UI_VERIFY=1）。
+   * 走真实主进程与 IPC，在渲染层跑 DOM 断言，退出码非 0 表示失败。
+   */
+  if (TEST_OK && process.env.FOLIO_UI_VERIFY === '1') {
+    w.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        try {
+          const failures = await require('./.devtools/verify-1.19.4-ui.js').run(w);
+          app.exit(failures ? 1 : 0);
+        } catch (e) { console.error('UI VERIFY FATAL', e); app.exit(2); }
+      }, 700);
+    });
+  }
+
   if (TEST_OK && process.env.FOLIO_SMOKE === '1') {
     w.webContents.once('did-finish-load', () => {
       setTimeout(async () => {

@@ -194,7 +194,9 @@
       </div>` + IMP.shelf.map((b, i) => `
       <div class="ps-row" data-i="${i}">
         <div class="checkbox ${IMP.picked.has(i) ? 'on' : ''}" data-pk="1">${ICON.check}</div>
-        <div class="ps-cv">${b.cover ? `<img src="${esc(b.cover)}" loading="lazy" onerror="this.remove()">` : esc((b.title || '?').slice(0, 1))}</div>
+        <div class="ps-cv">${b.cover
+          ? `<img src="${esc(b.cover)}" alt="${esc(b.title || '')}" loading="lazy" onerror="this.style.display='none';if(window.LIB&&LIB.fallbackCover)LIB.fallbackCover(this)">`
+          : esc((b.title || '?').slice(0, 1))}</div>
         <div class="ps-m">
           <div class="ps-t">${esc(b.title)}</div>
           <div class="ps-a">${esc(b.author || '')}${b.tracks ? ' · ' + esc(t('import.tracks', { n: b.tracks })) : ''}</div>

@@ -34,6 +34,36 @@
   let audioURL = null;
 
   /*
+   * v1.19.4（#2）：目录宽度（px）。范围 180–520，默认 266。
+   * 存 settings.rdTocWidth，拖动结束写回；双击手柄恢复默认。
+   * 单测/无设置环境（老版本存档没有该字段）也能工作：读不到就用默认值。
+   */
+  const TOC_W_MIN = 180;
+  const TOC_W_MAX = 520;
+  const TOC_W_DEF = 266;
+  function tocWidth() {
+    const st = S.state.settings || {};
+    const w = Number(st.rdTocWidth);
+    if (!Number.isFinite(w) || w <= 0) return TOC_W_DEF;
+    return Math.min(TOC_W_MAX, Math.max(TOC_W_MIN, Math.round(w)));
+  }
+  function setTocWidth(w, save) {
+    const v = Math.min(TOC_W_MAX, Math.max(TOC_W_MIN, Math.round(w)));
+    const toc = $('#rdToc');
+    if (toc) toc.style.setProperty('--rd-toc-w', v + 'px');
+    S.state.settings.rdTocWidth = v;
+    if (save) S.saveSettings();
+    return v;
+  }
+  /** 把持久化的宽度应用到目录面板（进入阅读器 / 改设置后调用） */
+  function applyTocWidth() {
+    const toc = $('#rdToc');
+    if (toc) toc.style.setProperty('--rd-toc-w', tocWidth() + 'px');
+  }
+  RD.tocWidth = tocWidth;
+  RD.setTocWidth = setTocWidth;
+
+  /*
    * v1.9.0（#13）：字体选项改成下拉后，回填只剩「把当前值写进 select」。
    * 单独抽出来是因为设置页改字体、删字体后都要同步这里。
    */
@@ -187,6 +217,8 @@
      */
     $('#rdBar').classList.remove('hide');
     applyStyle();
+    /* v1.19.4（#2）：每次打开都把持久化的目录宽度接回来 */
+    applyTocWidth();
 
     // 文本素材：直接展示原文
     if (b.type === 'text') {
@@ -514,6 +546,46 @@
       $('#rdToc').classList.toggle('on');
       $('#rdTocBtn').classList.toggle('on', $('#rdToc').classList.contains('on'));
     });
+    /*
+     * v1.19.4（#2）：目录宽度拖拽。
+     * 手柄贴在目录右边界，往右拖变宽（与列宽拖拽同一套符号约定）。
+     * 拖动期间给 .rd-toc 加 .dragging 取消宽度过渡，松手才写盘。
+     */
+    const tocGrip = $('#rdTocGrip');
+    if (tocGrip) {
+      tocGrip.title = t('reader.tocDrag');
+      tocGrip.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const toc = $('#rdToc');
+        const startX = e.clientX;
+        const startW = tocWidth();
+        toc.classList.add('dragging');
+        tocGrip.classList.add('on');
+        document.body.classList.add('col-resizing');
+        let last = startW;
+        const move = (ev) => {
+          last = Math.min(TOC_W_MAX, Math.max(TOC_W_MIN, startW + (ev.clientX - startX)));
+          toc.style.setProperty('--rd-toc-w', last + 'px');
+        };
+        const up = () => {
+          document.removeEventListener('mousemove', move);
+          document.removeEventListener('mouseup', up);
+          toc.classList.remove('dragging');
+          tocGrip.classList.remove('on');
+          document.body.classList.remove('col-resizing');
+          setTocWidth(last, true);
+        };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+      });
+      tocGrip.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setTocWidth(TOC_W_DEF, true);
+      });
+    }
+    applyTocWidth();
     $('#rdPrev').addEventListener('click', () => RD.goChapter(S.state.chapterIndex - 1, true));
     $('#rdNext').addEventListener('click', () => RD.goChapter(S.state.chapterIndex + 1, true));
     $('#rdBmBtn').addEventListener('click', () => RD.bookmarkCurrent());

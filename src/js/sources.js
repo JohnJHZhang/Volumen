@@ -1469,7 +1469,9 @@
       : `<button class="btn sm" data-osdl="${i}">${esc(t('src.addShelf'))}</button>`;
     return `
       <div class="result-item${inShelf ? ' added' : ''}" data-os="${i}">
-        <div class="ri-cover">${r.cover ? `<img src="${esc(r.cover)}" loading="lazy" onerror="this.remove()">` : U.genCoverHTML(r)}</div>
+        <div class="ri-cover">${r.cover
+          ? `<img src="${esc(r.cover)}" loading="lazy" data-fb="${esc(r.id || '')}" onerror="this.style.display='none';if(window.LIB&&LIB.fallbackCover)LIB.fallbackCover(this)">`
+          : U.genCoverHTML(r)}</div>
         <div class="ri-main">
           <div class="ri-t">${U.highlight(r.name, kw)}</div>
           <div class="ri-m">${r.author ? `<span>${esc(r.author)}</span>` : ''}
@@ -1863,7 +1865,7 @@
 
       <div class="dl-detail">
         <div class="dl-cv">${(info2.cover || book.cover)
-          ? `<img src="${esc(info2.cover || book.cover)}" onerror="this.remove()">`
+          ? `<img src="${esc(info2.cover || book.cover)}" data-fb="${esc(book.id || '')}" onerror="this.style.display='none';if(window.LIB&&LIB.fallbackCover)LIB.fallbackCover(this)">`
           : U.genCoverHTML(book)}</div>
         <div class="dl-info">
           <div class="dl-t">${esc(info2.name || book.name)}</div>
