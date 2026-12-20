@@ -191,14 +191,23 @@
       if (!known) st.readerFont = fallback;
       rdSel.value = st.readerFont;
 
-      rdSel.addEventListener('change', () => {
-        st.readerFont = rdSel.value;
-        S.saveSettings();
-        if (window.RD) {
-          if (RD.applyStyle) RD.applyStyle();
-          if (RD.syncFontSel) RD.syncFontSel();
-        }
-      });
+      /*
+       * v1.19.3（#5）：change 只绑一次。
+       * 旧实现每次 renderFontOptions() 都 addEventListener，设置页开关一次 /
+       * 导入字体一次就多叠一层监听，同一次改字体被重复写入与保存。
+       * 用 dataset 标记幂等绑定，避免重复挂载。
+       */
+      if (!rdSel.dataset.folioBound) {
+        rdSel.dataset.folioBound = '1';
+        rdSel.addEventListener('change', () => {
+          st.readerFont = rdSel.value;
+          S.saveSettings();
+          if (window.RD) {
+            if (RD.applyStyle) RD.applyStyle();
+            if (RD.syncFontSel) RD.syncFontSel();
+          }
+        });
+      }
     }
   }
 

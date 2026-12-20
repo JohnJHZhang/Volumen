@@ -50,6 +50,17 @@
 
   function applyStyle() {
     const st = S.state.settings;
+    /*
+     * v1.19.3（#5）：兜底确保字体下拉有选项。
+     * 正常启动流程已由 app.js 渲染；这里防止某些路径（热重载、字体加载晚于
+     * 首次 applyStyle）出现空下拉。
+     */
+    try {
+      const fs = $('#rdFontSel');
+      if (fs && !fs.options.length && window.SETTINGS && SETTINGS.renderFontOptions) {
+        SETTINGS.renderFontOptions();
+      }
+    } catch (_) {}
     const root = $('#reader');
     /* 主题落在 body 容器上，具体配色由 .reader[data-rd=…] 这套变量决定 */
     root.dataset.rd = st.readerTheme || 'light';
@@ -557,6 +568,19 @@
       const pop = $('#rdPop');
       const on = pop.classList.toggle('on');
       if (!on) return;
+      /*
+       * v1.19.3（#5）：兜底再渲染一次字体下拉。
+       * 若启动阶段字体加载失败或被延迟，至少打开阅读设置时下拉里一定有选项，
+       * 不会出现「下拉为空、选不了字体」。
+       */
+      try {
+        const fs = $('#rdFontSel');
+        if (fs && !fs.options.length && window.SETTINGS && SETTINGS.renderFontOptions) {
+          SETTINGS.renderFontOptions();
+          syncFontSel();
+        }
+      } catch (_) {}
+      applyStyle();
       const r = e.currentTarget.getBoundingClientRect();
       pop.style.left = Math.min(window.innerWidth - 306, r.right - 292) + 'px';
       pop.style.top = (r.bottom + 8) + 'px';

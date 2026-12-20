@@ -101,7 +101,7 @@
           <div class="au-line">
             <span class="au-copy">©</span><span class="au-id">JohnJHZhang</span>
             <!-- v1.14.0（#2）：有新版时这里变成可点的更新徽标 -->
-            <button class="au-ver" id="appVersion" title="">v1.19.2</button>
+            <button class="au-ver" id="appVersion" title="">v1.19.3</button>
           </div>
           <a class="au-link" id="auGithub" href="https://github.com/JohnJHZhang/Volumen" title="github.com/JohnJHZhang/Volumen">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
@@ -1113,14 +1113,14 @@
                 <div class="set-row">
                   <div class="lab"><div class="t" data-i18n="set.fontSize">正文字号</div></div>
                   <div class="ctl">
-                    <input type="range" id="fontSizeRng" min="14" max="26" value="17">
+                    <input type="range" id="fontSizeRng" min="8" max="36" value="17">
                     <span class="rng-val" id="fontSizeVal">17</span>
                   </div>
                 </div>
                 <div class="set-row">
                   <div class="lab"><div class="t" data-i18n="set.lineHeight">行高</div></div>
                   <div class="ctl">
-                    <input type="range" id="lineHeightRng" min="150" max="230" value="186">
+                    <input type="range" id="lineHeightRng" min="50" max="250" value="186">
                     <span class="rng-val" id="lineHeightVal">1.86</span>
                   </div>
                 </div>
@@ -1382,7 +1382,7 @@
                 <div class="about-card">
                   <div class="about-logo"><img src="../assets/logo-256.png" alt="竹卷 · Volumen"></div>
                   <div class="about-name">竹卷 · Volumen</div>
-                  <div class="about-ver" id="aboutVer">v1.19.2</div>
+                  <div class="about-ver" id="aboutVer">v1.19.3</div>
                   <div class="about-desc" data-i18n="set.privacy">所有书籍与设置均保存在本机，不上传任何数据。</div>
                   <div class="about-meta" id="aboutMeta"></div>
                 </div>
@@ -1496,9 +1496,9 @@
 <div class="rd-pop" id="rdPop">
   <div class="p-title" data-i18n="reader.settings">阅读设置</div>
   <div class="p-row"><span class="n" data-i18n="reader.fontSize">字号</span>
-    <input type="range" id="rdFs" min="14" max="28" value="17"><span class="v" id="rdFsV">17</span></div>
+    <input type="range" id="rdFs" min="8" max="36" value="17"><span class="v" id="rdFsV">17</span></div>
   <div class="p-row"><span class="n" data-i18n="reader.lineHeight">行距</span>
-    <input type="range" id="rdLh" min="150" max="240" value="186"><span class="v" id="rdLhV">1.86</span></div>
+    <input type="range" id="rdLh" min="50" max="250" value="186"><span class="v" id="rdLhV">1.86</span></div>
   <div class="p-row"><span class="n" data-i18n="reader.margin">页边距</span>
     <input type="range" id="rdPad" min="14" max="90" value="34"><span class="v" id="rdPadV">34</span></div>
   <!-- v1.8.0：版心宽度三档，宽屏下不再被 680px 卡成窄条 -->
@@ -1674,6 +1674,7 @@
   <p id="sheetText"></p>
   <input id="sheetInput" type="text" class="hide">
   <div class="acts">
+    <button class="btn ghost hide" id="sheetExtra"></button>
     <button class="btn ghost" id="sheetCancel" data-i18n="msg.cancel">取消</button>
     <button class="btn primary" id="sheetOk" data-i18n="msg.confirm">确定</button>
   </div>

@@ -34,16 +34,57 @@
       $('#sheetInput').classList.add('hide');
       $('#sheetOk').textContent = (opts && opts.ok) || t('msg.yes');
       $('#sheetCancel').textContent = (opts && opts.cancel) || t('msg.cancel');
+      const extra = $('#sheetExtra');
+      if (extra) {
+        extra.classList.toggle('hide', !(opts && opts.extra));
+        extra.textContent = (opts && opts.extra) || '';
+      }
       scrim.classList.add('on'); sheet.classList.add('on');
 
       const done = (v) => {
         scrim.classList.remove('on'); sheet.classList.remove('on');
-        $('#sheetOk').onclick = null; $('#sheetCancel').onclick = null; scrim.onclick = null;
+        $('#sheetOk').onclick = null; $('#sheetCancel').onclick = null;
+        if (extra) extra.onclick = null;
+        scrim.onclick = null;
         resolve(v);
       };
       $('#sheetOk').onclick = () => done(true);
       $('#sheetCancel').onclick = () => done(false);
+      if (extra && opts && opts.extra) extra.onclick = () => done('extra');
       scrim.onclick = () => done(false);
+    });
+  };
+
+  /**
+   * v1.19.3（#3）：三选项确认弹窗 —— 返回 'ok' / 'extra' / 'cancel'。
+   * 用于本地导入同名书：「替换」「保留两者」「取消」。
+   */
+  UI.confirm3 = function (msg, opts) {
+    return new Promise((resolve) => {
+      const scrim = $('#scrim'), sheet = $('#sheet');
+      const extra = $('#sheetExtra');
+      $('#sheetTitle').textContent = (opts && opts.title) || t('msg.confirm');
+      $('#sheetText').textContent = msg;
+      $('#sheetInput').classList.add('hide');
+      $('#sheetOk').textContent = (opts && opts.ok) || t('msg.yes');
+      $('#sheetCancel').textContent = (opts && opts.cancel) || t('msg.cancel');
+      if (extra) {
+        extra.classList.toggle('hide', !(opts && opts.extra));
+        extra.textContent = (opts && opts.extra) || '';
+      }
+      scrim.classList.add('on'); sheet.classList.add('on');
+
+      const done = (v) => {
+        scrim.classList.remove('on'); sheet.classList.remove('on');
+        $('#sheetOk').onclick = null; $('#sheetCancel').onclick = null;
+        if (extra) extra.onclick = null;
+        scrim.onclick = null;
+        resolve(v);
+      };
+      $('#sheetOk').onclick = () => done('ok');
+      $('#sheetCancel').onclick = () => done('cancel');
+      if (extra) extra.onclick = () => done('extra');
+      scrim.onclick = () => done('cancel');
     });
   };
 
@@ -54,6 +95,8 @@
       $('#sheetText').textContent = hint || '';
       inp.classList.remove('hide');
       inp.value = def || '';
+      const extra = $('#sheetExtra');
+      if (extra) extra.classList.add('hide');
       $('#sheetOk').textContent = t('msg.confirm');
       $('#sheetCancel').textContent = t('msg.cancel');
       scrim.classList.add('on'); sheet.classList.add('on');
@@ -62,6 +105,7 @@
       const done = (v) => {
         scrim.classList.remove('on'); sheet.classList.remove('on');
         $('#sheetOk').onclick = null; $('#sheetCancel').onclick = null;
+        if (extra) extra.onclick = null;
         inp.onkeydown = null; scrim.onclick = null;
         resolve(v);
       };
@@ -224,7 +268,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.19.2');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.19.3');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -780,6 +824,15 @@
     SETTINGS.init();
     // 先加载自定义字体，再渲染设置与阅读器，避免字体选项缺失
     try { await SETTINGS.loadFonts(); } catch (_) {}
+    /*
+     * v1.19.3（#5）：启动时就把字体选项渲染出来。
+     *
+     * 旧实现只有进入设置页（SET.render）或导入字体后才调 renderFontOptions()，
+     * 于是用户从未打开过设置页就直接阅读时，阅读浮层里的字体下拉
+     * （#rdFontSel）一个 <option> 都没有 —— 打开下拉是空的，选不了字体。
+     * 这里在字体加载完成后统一渲染一次，设置页与阅读器两个下拉同时就绪。
+     */
+    try { SETTINGS.renderFontOptions(); } catch (_) {}
 
     $$('#viewSeg button').forEach((x) => x.classList.toggle('on', x.dataset.mode === st.viewMode));
 
@@ -802,7 +855,7 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.19.2');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.19.3');
     /*
      * v1.14.0（#2）：版本更新检测。
      * 放在这里（而不是 init 一开头）是为了让书库渲染、字体加载先跑完；

@@ -1412,6 +1412,7 @@
       if (!r.ok) throw new Error(r.error || 'download failed');
       const nb = r.data && r.data.book ? r.data.book : null;
       // 复用原有条目 id，保持书架位置与阅读进度不变
+      const bookTitle = (nb && nb.title) || b.title || '';
       S.upsertBook(Object.assign({}, nb || {}, {
         id,
         shelfId: b.shelfId,
@@ -1423,8 +1424,29 @@
         updates: 0,
         addedAt: b.addedAt,
         lastReadAt: b.lastReadAt,
+        title: bookTitle,
       }));
-      UI.toast(t('follow.downloaded', { name: b.title }));
+      /*
+       * v1.19.3（#2）：详情页「下载到本地」必须真的把书落成 TXT。
+       *
+       * 旧实现只调 net:downloadBook 把正文写进内部资料库（library/books/*.json），
+       * 随后就 toast「已下载到本地」—— 用户到设置里指定的下载文件夹一看，
+       * 里面什么都没有。这里在下载完成后按设置里的下载目录（未设置则系统
+       * 「下载」文件夹）写出 `书名.txt`；落盘失败按失败提示，绝不谎报成功。
+       */
+      const dlDirCfg = (S.state.settings.download || {}).dir || '';
+      const safeBookName = String(bookTitle || 'book')
+        .replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'book';
+      const saved = await window.folio.saveToDir({
+        dir: dlDirCfg,
+        filename: safeBookName + '.txt',
+        bookId: (nb && nb.id) || id,
+      });
+      if (!saved || !saved.ok) {
+        throw new Error((saved && saved.error) || t('follow.saveFail'));
+      }
+      const savedPath = (saved.data && saved.data.path) || '';
+      UI.toast(t('follow.downloadedTo', { name: bookTitle, path: savedPath }));
       LIB.render();
       LIB.renderDetail();
     } catch (e) {
@@ -1686,23 +1708,39 @@
           : (r.data.book || r.data);
         /*
          * v1.19.0（#9）：导入前检查同名书，弹窗询问是否替换。
-         * 同名（不同 id）才提示；用户确认则删旧条目再入新条目，取消则放弃本次导入
-         * （并清掉刚写进磁盘的正文/漫画/音频，避免留下孤儿文件）。
+         * v1.19.3（#3）：增加「保留两者」选项 —— 三选一：
+         *   · 替换   → 删旧条目（含磁盘文件），保留新导入的条目；
+         *   · 保留两者 → 旧条目与新条目同时入架（两条并存，各自独立）；
+         *   · 取消   → 放弃本次导入，并清掉刚写进磁盘的正文/漫画/音频，
+         *              避免留下孤儿文件。
          */
         const same = item && item.title && S.findSameTitle
           ? S.findSameTitle(item.title, item.author, item.id) : null;
         if (same) {
-          const ok = await UI.confirm(t('src.sameNameReplace', {
+          const choice = await UI.confirm3(t('src.sameNameReplace', {
             name: same.title || item.title,
             old: [same.author, same.format].filter(Boolean).join(' · ') || t('card.unknown'),
             nw: [item.author, item.format].filter(Boolean).join(' · '),
-          }), { ok: t('src.sameNameOk'), cancel: t('src.sameNameCancel') });
-          if (!ok) {
+          }), {
+            ok: t('src.sameNameOk'),
+            extra: t('src.sameNameKeepBoth'),
+            cancel: t('src.sameNameCancel'),
+          });
+          if (choice === 'cancel') {
             /* 放弃：清理刚导入产生的文件（不删已存在的旧条目） */
             try { await purgeFiles([item.id]); } catch (_) {}
             continue;
           }
-          try { await LIB.purgeBook(same.id); } catch (_) { S.removeBooks([same.id]); }
+          if (choice === 'ok') {
+            try { await LIB.purgeBook(same.id); } catch (_) { S.removeBooks([same.id]); }
+          } else {
+            /*
+             * 保留两者：旧条目原样保留，新导入的条目直接入架。
+             * 新旧条目的 id 本就不同（id 由源文件路径+大小+mtime 生成，且
+             * findSameTitle 已排除同 id 项），不需要改名或复制文件；
+             * 两条同时存在，由用户自行决定之后删哪一条。
+             */
+          }
         }
         if (kind === 'book') books.push(item);
         else if (kind === 'comic') comics.push(item);

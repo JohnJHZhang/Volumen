@@ -647,6 +647,9 @@ body.has-wp .titlebar {
 .section-head {
   display: flex; align-items: baseline; justify-content: space-between;
   margin: 6px 2px 12px;
+  /* v1.19.3（#6）：空间不足时整体折行，避免右侧控件挤出容器 */
+  flex-wrap: wrap;
+  gap: 8px 10px;
 }
 .section-head h2 { font-size: 16px; font-weight: 640; letter-spacing: -0.02em; }
 .section-head p { font-size: 12px; color: var(--text-3); margin-top: 3px; }
@@ -988,6 +991,13 @@ table.tbl td, table.tbl th { overflow: hidden; }
   font-size: 10.5px; font-weight: 560;
   display: inline-flex; align-items: center; gap: 4px;
   background: rgba(128,128,138,.12); color: var(--text-2);
+  /*
+   * v1.19.3（#6）：胶囊徽标不换行、不被挤压。
+   * 隐私空间工具栏里「7 项」曾被窄 flex 容器压成竖排两行（7 / 项），
+   * 这里锁死单行 + 不参与收缩，任何容器里都保持一个完整胶囊。
+   */
+  white-space: nowrap; flex: 0 0 auto; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis;
 }
 .chip.accent { background: var(--accent-soft); color: var(--accent); }
 .chip svg { width: 10px; height: 10px; }
@@ -2173,7 +2183,13 @@ input[type="range"]::-webkit-slider-thumb {
 .sub-actions {
   display: flex; align-items: center; gap: 8px;
   margin: 0 0 12px;
+  /* v1.19.3（#6）：窄宽度下按钮/计数折行，不互相挤压溢出 */
+  flex-wrap: wrap; row-gap: 6px;
 }
+.sub-actions > .btn,
+.sub-actions > .chip,
+.sub-actions > .select { flex: 0 0 auto; }
+.sub-actions > .tb-spacer { flex: 1 1 0; min-width: 0; }
 
 /*
  * v1.10.0（#3）：仅对读屏软件可见。
@@ -2884,9 +2900,27 @@ input.ab-seek:disabled { opacity: .45; cursor: default; }
    隐私空间
    ========================================================================== */
 #view-privacy .section-head {
-  display: flex; align-items: flex-start; gap: 10px;
+  display: flex; align-items: center; gap: 10px;
   margin-bottom: 16px;
+  /*
+   * v1.19.3（#6）：工具栏控件不再被挤压换行/溢出。
+   * 旧样式是不换行的单行 flex，窄窗口下 #privCount 的「7 项」会被压成
+   * 两行（7 / 项），下拉与按钮也会挤在一起。这里允许整行折行，
+   * 并让说明文字可收缩、各控件保持自身宽度。
+   */
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
+#view-privacy .section-head > div:first-child {
+  flex: 1 1 220px; min-width: 0;
+}
+#view-privacy .section-head > .tb-spacer { flex: 1 1 0; min-width: 0; }
+#view-privacy .section-head > .chip,
+#view-privacy .section-head > .seg,
+#view-privacy .section-head > .select,
+#view-privacy .section-head > .icon-btn,
+#view-privacy .section-head > .btn { flex: 0 0 auto; }
+#view-privacy .section-head > .select { max-width: 190px; }
 /* v1.8.1：不支持扫码的平台，二维码位置显示占位图标 */
 .qr-na {
   width: 100%; height: 100%; min-height: 150px;

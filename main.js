@@ -2255,11 +2255,6 @@ ${navItems}
   /* ================= v1.4.0 在线下载：写入指定目录 ================= */
   handle('net:saveToDir', async (payload) => {
     const { dir, filename, dataUrl, text, bookId } = payload || {};
-    const target = store.resolveDownloadDir(dir, app.getPath('downloads'));
-    const safeName = String(filename || 'folio-download')
-      .replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
-    const out = path.join(target, safeName);
-
     /*
      * v1.19.0（#2）：三种来源平级判断，别再相互嵌套。
      *
@@ -2278,16 +2273,27 @@ ${navItems}
       buf = Buffer.from(String(text), 'utf8');
     } else if (bookId) {
       // 内部书源书籍：把已抓取的正文导出为 TXT（标题 + 正文，章节间空行分隔）
-      const t = store.loadBookText(bookId);
+      /* v1.19.3：与阅读器同序；无排序结果退回原始章节表 */
+      const o = store.loadBookTextOrdered(bookId);
+      const t = o && o.chapters ? o : store.loadBookText(bookId);
       const chapters = (t && Array.isArray(t.chapters)) ? t.chapters : [];
-      const body = chapters
-        .map((c) => (c.title ? c.title + '\n\n' : '') + (c.text || ''))
-        .join('\n\n\n')
-        .trim();
+      const body = chapters.map((c) => (c.title ? c.title + '\n\n' : '') + (c.text || '')).join('\n\n\n').trim();
       if (!body) throw new Error('这本书还没有已下载的正文可导出，请先缓存正文');
       buf = Buffer.from(body, 'utf8');
     }
     if (!buf) throw new Error('没有可写入的内容');
+    /* v1.19.3（#2）：未显式传 dir 时回落设置里的下载目录 */
+    let chosen = dir;
+    if (!chosen) {
+      try {
+        const idx = store.loadIndex();
+        chosen = (idx && idx.settings && idx.settings.download && idx.settings.download.dir) || '';
+      } catch (_) { chosen = ''; }
+    }
+    const target = store.resolveDownloadDir(chosen, app.getPath('downloads'));
+    const safeName = String(filename || 'folio-download')
+      .replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
+    const out = path.join(target, safeName);
     fs.writeFileSync(out, buf);
     return { path: out, dir: target, bytes: buf.length, filename: path.basename(out) };
   });
