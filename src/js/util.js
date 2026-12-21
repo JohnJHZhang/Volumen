@@ -64,11 +64,37 @@
     return PALETTES[h % PALETTES.length];
   }
 
+  /*
+   * v1.19.5（#2）：软件内嵌默认封面。
+   * 书籍 / 文本 / 漫画 / 有声书 / 音频 / 网络书 在没有内嵌封面（或封面加载失败）时，
+   * 使用软件内置的默认封面：按条目类型取对应的图标素材（assets/covers/cover-*.png），
+   * 叠在程序化渐变底上。素材由 scripts/make-cover-icons.py 生成并随包分发。
+   */
+  const COVER_ICONS = {
+    book: '../assets/covers/cover-book.png',
+    text: '../assets/covers/cover-text.png',
+    comic: '../assets/covers/cover-comic.png',
+    audiobook: '../assets/covers/cover-audiobook.png',
+    audio: '../assets/covers/cover-audio.png',
+    net: '../assets/covers/cover-net.png',
+  };
+
+  /** 按条目类型选默认封面图标（网络书 sourceName/NET 走 net 地球图标） */
+  function coverIconOf(item) {
+    if (!item) return COVER_ICONS.book;
+    const k = typeKey(item);
+    if (k === 'comic' || k === 'audiobook' || k === 'audio' || k === 'text') return COVER_ICONS[k];
+    if (item.sourceName || String(item.format || '').toUpperCase() === 'NET') return COVER_ICONS.net;
+    return COVER_ICONS.book;
+  }
+
   function genCoverHTML(item) {
     const [a, b] = palette(item.id || item.title || 'x');
     const title = esc(item.title || '');
     const author = esc(item.author || '');
+    const ico = coverIconOf(item);
     return `<div class="gen-cover" style="background:linear-gradient(150deg,${a},${b})">
+      <img class="gc-ico" src="${ico}" alt="" draggable="false">
       <div class="gc-top">${author ? `<span class="gc-a">${author}</span>` : ''}</div>
       <div class="gc-bot">
         <div class="gc-line"></div>
@@ -129,6 +155,6 @@
 
   window.U = {
     $, $$, el, esc, t, fmtNum, fmtBytes, fmtDate, relTime, clamp,
-    palette, genCoverHTML, debounce, typeKey, statusKey, readTime, highlight,
+    palette, genCoverHTML, coverIconOf, COVER_ICONS, debounce, typeKey, statusKey, readTime, highlight,
   };
 })();

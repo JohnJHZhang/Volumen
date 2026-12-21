@@ -69,6 +69,9 @@ contextBridge.exposeInMainWorld('folio', {
   parseSourceFile: (p) => invoke('source:parseFile', p),
   parseSourceUrl: (u) => invoke('source:parseUrl', u),
   parseSourceText: (t) => invoke('source:parseText', t),
+  /* v1.19.5（#3）：书源制作 —— 读取原文 / 规范化（Legado 对象 → 内部结构） */
+  readSourceText: (p) => invoke('source:readText', p),
+  normalizeSource: (raw) => invoke('source:normalize', raw),
   searchSource: (s, k, page) => invoke('source:search', s, k, page),
   sourceDetail: (s, u) => invoke('source:detail', s, u),
   sourceToc: (s, u) => invoke('source:toc', s ? s : null, u),

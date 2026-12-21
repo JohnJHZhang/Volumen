@@ -82,15 +82,10 @@
         </div>
       </div>
 
-      <!-- v1.8.0：分组不再是独立模块，这里的入口改为「当前模块内的分组筛选」 -->
-      <div class="nav-header">
-        <span data-i18n="nav.shelves">分组</span>
-        <button class="add" id="btnNewShelf" title="新建分组">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
-      </div>
-
-      <div class="shelf-scroll" id="shelfList"></div>
+      <!--
+        v1.19.5（#1）：分组入口从侧栏搬到各模块内容区顶部（表格列标题上方）。
+        侧栏不再保留分组区块，分组条由 app.js 的 renderShelves() 渲染。
+      -->
 
       <div class="sidebar-foot">
         <!--
@@ -101,7 +96,7 @@
           <div class="au-line">
             <span class="au-copy">©</span><span class="au-id">JohnJHZhang</span>
             <!-- v1.14.0（#2）：有新版时这里变成可点的更新徽标 -->
-            <button class="au-ver" id="appVersion" title="">v1.19.4</button>
+            <button class="au-ver" id="appVersion" title="">v1.19.5</button>
           </div>
           <a class="au-link" id="auGithub" href="https://github.com/JohnJHZhang/Volumen" title="github.com/JohnJHZhang/Volumen">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.35 4.8-4.58 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
@@ -184,6 +179,13 @@
 
         <!-- 书架视图 -->
         <div class="view on" id="view-library">
+          <!-- v1.19.5（#1）：分组条（书架 / 有声书共用此视图容器） -->
+          <div class="grp-bar" id="grpBar">
+            <div class="grp-list" id="grpList"></div>
+            <button class="grp-add" id="btnNewShelf" title="新建分组" aria-label="新建分组">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
           <div class="section-head" id="libHead" style="display:none">
             <div>
               <h2 id="libTitle">书架</h2>
@@ -200,6 +202,13 @@
 
         <!-- v1.8.0：漫画视图 -->
         <div class="view" id="view-comics">
+          <!-- v1.19.5（#1）：漫画分组条 -->
+          <div class="grp-bar" id="cmGrpBar">
+            <div class="grp-list" id="cmGrpList"></div>
+            <button class="grp-add" id="cmNewShelf" title="新建分组" aria-label="新建分组">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
           <div id="cmBody"></div>
         </div>
 
@@ -824,8 +833,16 @@
                 </div>
               </div>
 
-              <!-- ============ v1.15.0 一键制作书源 ============ -->
+              <!-- ============ v1.15.0 一键制作书源 → v1.19.5 书源制作 ============ -->
               <div class="src-panel" id="srcPanelMaker">
+                <!-- v1.19.5（#3）：两个子标签。保留原有一键探测全部控件（id 不变），新增「书源制作」全量制作台 -->
+                <div class="bs-subtabs" id="bsSubTabs" role="tablist">
+                  <button class="bs-subtab" data-bs-tab="auto" role="tab" data-i18n="bs.tab.auto">一键探测</button>
+                  <button class="bs-subtab" data-bs-tab="studio" role="tab" data-i18n="bs.tab.studio">书源制作</button>
+                </div>
+
+                <!-- ---- 子面板一：一键探测（v1.15.0 原功能，保持不变） ---- -->
+                <div class="bs-subpane on" id="bsPaneAuto">
                 <div class="mk-lead" data-i18n="src.maker.lead">
                   输入一个书站首页网址，程序会依次探测搜索入口、结果列表、详情页、目录与正文，
                   生成一份可直接使用的书源。探测不成功的站点会在下方逐步说明卡在哪一环。
@@ -860,6 +877,56 @@
                 <div class="mk-hint">
                   <b data-i18n="src.maker.tipTitle">手工补规则</b>
                   <span data-i18n="src.maker.tipBody">自动探测覆盖的是常见书站结构。若某一步失败，可在导出的 JSON 里补上对应的 CSS 选择器后再导入，规则引擎支持 CSS / XPath / 正则 / JSONPath 混用。</span>
+                </div>
+                </div>
+
+                <!-- ---- 子面板二：书源制作（v1.19.5，全量参考 Legado Web 书源管理） ---- -->
+                <div class="bs-subpane" id="bsPaneStudio">
+                  <div class="bs-studio" id="bsStudio">
+                    <!-- 左：字段表单（由 bksmaker.js 按字段配置渲染） -->
+                    <div class="bs-left">
+                      <div class="bs-groups" id="bsForm"></div>
+                    </div>
+                    <!-- 中：工具栏 -->
+                    <div class="bs-center">
+                      <div class="bs-tools" id="bsTools"></div>
+                      <div class="bs-center-hint" data-i18n="bs.toolHint">工具栏对应参考站的全部动作：推送 / 拉取 / 生成 / 编辑 / 清空 / 撤销 / 重做 / 调试 / 保存。</div>
+                    </div>
+                    <!-- 右：标签页（编辑源 JSON / 调试源 / 源列表 / 帮助信息） -->
+                    <div class="bs-right">
+                      <div class="bs-rtabs" id="bsRTabs" role="tablist">
+                        <button class="bs-rtab on" data-bs-rtab="editTab" data-i18n="bs.rtab.edit">编辑源</button>
+                        <button class="bs-rtab" data-bs-rtab="editDebug" data-i18n="bs.rtab.debug">调试源</button>
+                        <button class="bs-rtab" data-bs-rtab="editList" data-i18n="bs.rtab.list">源列表</button>
+                        <button class="bs-rtab" data-bs-rtab="editHelp" data-i18n="bs.rtab.help">帮助信息</button>
+                      </div>
+                      <div class="bs-rpane on" id="bsPaneEdit">
+                        <textarea id="source-json" rows="30" spellcheck="false"
+                          data-i18n-ph="bs.jsonPh" placeholder="这里输出序列化的JSON数据,可直接导入'阅读'APP"></textarea>
+                      </div>
+                      <div class="bs-rpane" id="bsPaneDebug">
+                        <input class="text" id="debug-key" type="text"
+                          data-i18n-ph="bs.debugPh" placeholder="搜索书名、作者" autocomplete="off">
+                        <textarea id="debug-text" rows="29" readonly spellcheck="false"
+                          data-i18n-ph="bs.debugOutPh" placeholder="这里用于调试输出"></textarea>
+                      </div>
+                      <div class="bs-rpane" id="bsPaneList">
+                        <div class="bs-list-tools">
+                          <input class="text" id="bsListFilter" type="text"
+                            data-i18n-ph="bs.filterPh" placeholder="筛选源" autocomplete="off">
+                          <button class="btn ghost sm" id="bsListOpen" data-i18n="bs.list.open">打开</button>
+                          <button class="btn ghost sm" id="bsListExport" data-i18n="bs.list.export">导出</button>
+                          <button class="btn ghost sm" id="bsListDelete" data-i18n="bs.list.delete">删除</button>
+                          <button class="btn ghost sm" id="bsListClear" data-i18n="bs.list.clear">清空</button>
+                        </div>
+                        <div class="bs-src-list" id="bsSrcList"></div>
+                        <input type="file" id="bsFilePick" accept=".json,.txt" class="hide">
+                      </div>
+                      <div class="bs-rpane" id="bsPaneHelp">
+                        <div class="bs-help" id="bsHelp"></div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1382,7 +1449,7 @@
                 <div class="about-card">
                   <div class="about-logo"><img src="../assets/logo-256.png" alt="竹卷 · Volumen"></div>
                   <div class="about-name">竹卷 · Volumen</div>
-                  <div class="about-ver" id="aboutVer">v1.19.4</div>
+                  <div class="about-ver" id="aboutVer">v1.19.5</div>
                   <div class="about-desc" data-i18n="set.privacy">所有书籍与设置均保存在本机，不上传任何数据。</div>
                   <div class="about-meta" id="aboutMeta"></div>
                 </div>
@@ -1713,6 +1780,7 @@
 <!-- v1.17.0（#4）：网页搜书（搜索页的第二种模式） -->
 <script src="js/websearch.js"></script>
 <script src="js/tools.js"></script>
+<script src="js/bksmaker.js"></script>
 <script src="js/zlib.js"></script>
 <script src="js/importer.js"></script>
 <script src="js/settings.js"></script>

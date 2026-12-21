@@ -395,7 +395,8 @@ async function run(win) {
     window.App.goto('library'); await w(260);
     window.S.addShelf('技术书'); window.S.addShelf('小说');
     window.App.refreshCounts(); await w(160);
-    const rows = document.querySelectorAll('#shelfList .shelf-item').length;
+    /* v1.19.5（#1）：分组条从侧栏 #shelfList 搬到内容区 #grpList（.grp-chip） */
+    const rows = document.querySelectorAll('#grpList .grp-chip').length;
     const b = window.S.books().find(x => !x.private);
     const sh = window.S.shelvesOf('library')[0];
     window.S.moveBooks([b.id], sh.id);
@@ -2997,8 +2998,8 @@ async function run(win) {
   log('v1.17.3 maker: 制作器面板（输入 / 生成 / 步骤区）都在',
     !mk1173.error && mk1173.hasSteps && mk1173.hasUrl && mk1173.hasGo,
     mk1173.error || `steps=${mk1173.hasSteps} url=${mk1173.hasUrl} go=${mk1173.hasGo}`);
-  log('v1.17.3 version: 侧栏版本号显示 v1.19.4',
-    !mk1173.error && mk1173.version === 'v1.19.4', mk1173.error || mk1173.version);
+  log('v1.17.3 version: 侧栏版本号显示 v1.19.5',
+    !mk1173.error && mk1173.version === 'v1.19.5', mk1173.error || mk1173.version);
 
   /* ---------------- v1.18.0 书源批量操作 / 置顶 / 单源搜索 / 脚本登录 ---------------- */
   const b1180 = await js(`(async () => {

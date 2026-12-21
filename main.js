@@ -1646,6 +1646,31 @@ ${navItems}
   });
   handle('source:parseText', (txt) => engine.normalizeSource(txt));
   /*
+   * v1.19.5（#3）：书源制作模块需要两件以前没有的能力：
+   *   · `source:readText` —— 「打开」本地 .json/.txt 书源文件时保留**原始** Legado
+   *     对象（parseText 会先规范化，customButton / enabledCookieJar 这类字段会被丢掉，
+   *     在制作台里编辑后再保存就没了）。走 GB18030 兜底，与 parseFile 一致。
+   *   · `source:normalize` —— 制作台表单就是 Legado 原生结构，调试/保存前统一过一遍
+   *     normalizeSource，保证「手工做的源」和「导入的源」进库后一模一样。
+   */
+  handle('source:readText', async (filePath) => {
+    if (!filePath) throw new Error('未选择文件');
+    const buf = fs.readFileSync(filePath);
+    if (!buf.length) return '';
+    let raw = buf.toString('utf8');
+    const hasBom = raw.charCodeAt(0) === 0xfeff;
+    if (hasBom) raw = raw.slice(1);
+    if (!hasBom && /\uFFFD/.test(raw)) {
+      try { raw = new TextDecoder('gb18030').decode(buf); } catch (_) { /* 沿用 utf8 */ }
+    }
+    return raw;
+  });
+  handle('source:normalize', (raw) => {
+    const one = raw && raw.bookSource ? raw.bookSource : raw;
+    if (!one) throw new Error('没有可整理的书源');
+    return engine.normalizeSource(typeof one === 'string' ? one : JSON.stringify(one));
+  });
+  /*
    * v1.19.1（#1）：Legado 规则的 `java.put / java.get` 共享表（kv）要跨 IPC 活着。
    *
    * 大灰狼这类聚合源：`ruleToc.chapterList` 里 `java.put('book_id', …)`，
@@ -2494,7 +2519,8 @@ buildMenu(null);
  * 必须在 app.whenReady 之前完成，否则 store.init 已经拿着旧路径了。
  */
 const TESTING = !app.isPackaged
-  && (process.env.FOLIO_SMOKE === '1' || process.env.FOLIO_RENDER === '1');
+  && (process.env.FOLIO_SMOKE === '1' || process.env.FOLIO_RENDER === '1'
+    || process.env.FOLIO_UI_VERIFY === '1');
 if (TESTING) {
   try {
     const sandbox = path.join(os.tmpdir(), 'volumen-test-' + process.pid);
@@ -2590,7 +2616,7 @@ app.whenReady().then(() => {
     w.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
         try {
-          const failures = await require('./.devtools/verify-1.19.4-ui.js').run(w);
+          const failures = await require('./.devtools/verify-1.19.5-ui.js').run(w);
           app.exit(failures ? 1 : 0);
         } catch (e) { console.error('UI VERIFY FATAL', e); app.exit(2); }
       }, 700);

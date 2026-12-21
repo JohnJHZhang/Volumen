@@ -382,28 +382,61 @@
    * v1.8.1：隐私空间自带一套分组。
    * 它不走 LIB 那套渲染（有自己的锁屏和网格），所以分组筛选条要在这里
    * 单独画一份。分组数据仍然来自 S.shelvesOf('privacy')，与其他模块隔离。
+   *
+   * v1.19.5（#1）：与其它模块一致，隐私空间也带「默认分组」——
+   *   · 排在最前、不可删除/不可改名；
+   *   · 未选分组（shelfId=null）时高亮默认分组，等价于模块首页；
+   *   · 计数与过滤统一走 S.bookInShelf 语义（默认分组 = 未归属自定义分组的条目）。
    */
   function groupsBarHTML(items) {
     const arr = S.shelvesOf ? S.shelvesOf('privacy') : [];
-    if (!arr.length) return '';
     const cur = S.state.shelfId;
-    const cnt = (id) => items.filter((b) => b.shelfId === id).length;
+    const cnt = (id) => items.filter((b) => (S.bookInShelf ? S.bookInShelf(b, id) : b.shelfId === id)).length;
+    const def = arr.find((s) => s.isDefault) || null;
+    const defOn = !cur || (def && cur === def.id);
     const chips = arr.map((s) => {
       const n = cnt(s.id);
-      return `<button class="pv-gchip ${cur === s.id ? 'on' : ''}" data-gshelf="${U.esc(s.id)}">
-        ${U.esc(s.name)}${n ? `<i>${n}</i>` : ''}</button>`;
+      const on = s.isDefault ? defOn : cur === s.id;
+      return `<span class="pv-gchip ${on ? 'on' : ''} ${s.isDefault ? 'is-default' : ''}" data-gshelf="${U.esc(s.id)}" role="button" tabindex="0">
+        ${U.esc(s.isDefault ? t('shelf.default') : s.name)}${n ? `<i>${n}</i>` : ''}${
+          s.isDefault ? '' : `<span class="grp-more" data-gsm="${U.esc(s.id)}" title="${U.esc(t('shelf.menu'))}">${ICON.more}</span>`
+        }</span>`;
     }).join('');
-    const all = `<button class="pv-gchip ${!cur ? 'on' : ''}" data-gshelf="">${t('shelf.all')}</button>`;
-    return `<div class="pv-gbar">${all}${chips}</div>`;
+    return `<div class="pv-gbar">${chips}</div>`;
   }
 
   function bindGroupsBar(root) {
     root.querySelectorAll('[data-gshelf]').forEach((b) => {
-      b.addEventListener('click', () => {
+      b.addEventListener('click', (e) => {
+        if (e.target.closest('[data-gsm]')) return;
         const id = b.dataset.gshelf || null;
-        S.state.shelfId = id || null;
+        const s = S.shelvesOf('privacy').find((x) => x.id === id);
+        if (s && s.isDefault) S.state.shelfId = null;   // 默认分组 = 模块首页
+        else S.state.shelfId = (S.state.shelfId === id) ? null : (id || null);
         render();
         if (window.App && App.renderShelves) App.renderShelves();
+      });
+    });
+    root.querySelectorAll('[data-gsm]').forEach((n) => {
+      n.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const id = n.dataset.gsm;
+        const s = S.shelvesOf('privacy').find((x) => x.id === id);
+        if (!s || s.isDefault) return;
+        UI.menu(e, [
+          {
+            label: t('shelf.menu.rename'), icon: 'text', onClick: async () => {
+              const v = await UI.prompt(t('shelf.menu.rename'), s.name);
+              if (v) { S.renameShelf(id, v); render(); if (window.App && App.renderShelves) App.renderShelves(); }
+            },
+          },
+          {
+            label: t('shelf.menu.delete'), icon: 'trash', danger: true, onClick: async () => {
+              const ok = await UI.confirm(t('shelf.confirmDelete'));
+              if (ok) { S.removeShelf(id); render(); if (window.App && App.renderShelves) App.renderShelves(); }
+            },
+          },
+        ]);
       });
     });
   }
@@ -443,7 +476,15 @@
       S.state.shelfId = null;
     }
     const all = S.privateBooks();
-    const inShelf = S.state.shelfId ? all.filter((b) => b.shelfId === S.state.shelfId) : all;
+    /*
+     * v1.19.5（#1）：默认分组 = 模块首页。未选分组时按默认分组过滤
+     * （只显示未归属自定义分组的条目），与其它模块的 filtered() 语义一致。
+     */
+    const defId = S.defaultShelfIdOf ? S.defaultShelfIdOf('privacy') : null;
+    const curId = S.state.shelfId || defId;
+    const inShelf = curId
+      ? all.filter((b) => (S.bookInShelf ? S.bookInShelf(b, curId) : b.shelfId === curId))
+      : all;
     const items = shape(inShelf);
 
     if (el.count) el.count.textContent = t('privacy.count', { n: all.length });

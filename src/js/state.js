@@ -173,8 +173,122 @@
     migrateSearchCfg();
     migrateShelfModules();
     migrateAudioItems();
+    ensureDefaultShelves();
     state.ready = true;
     return state;
+  }
+
+  /* ==========================================================================
+     v1.19.5（#1）：默认分组
+     · 书架 / 有声书 / 漫画 / 隐私空间 四个模块各有一个「默认分组」；
+     · 默认分组是该模块的首页（进入模块默认选中它），且不可删除；
+     · 新加入的条目默认归属默认分组（shelfId 为空即等价于落在默认分组）；
+     · 条目被移动到其他分组后，不再显示在默认分组里。
+     · 兼容旧数据：迁移完成后每个模块必有且只有一条 isDefault 分组；
+       用户自定义分组排在默认分组之后，组内顺序保持既有创建顺序。
+     ========================================================================== */
+  const DEFAULT_SHELF_NAME = '默认分组';
+
+  function defaultShelfOf(view) {
+    const v = view || state.view;
+    const mod = GROUP_MODULES.includes(v) ? v : DEFAULT_GROUP_MODULE;
+    const list = (state.index.shelves || []).filter((s) => {
+      const m = s.module || DEFAULT_GROUP_MODULE;
+      return m === mod;
+    });
+    return list.find((s) => s && s.isDefault) || null;
+  }
+
+  function defaultShelfIdOf(view) {
+    const s = defaultShelfOf(view);
+    return s ? s.id : null;
+  }
+
+  /** 判断某个 shelfId 是否为默认分组 */
+  function isDefaultShelf(shelfId) {
+    if (!shelfId) return false;
+    const s = (state.index.shelves || []).find((x) => x.id === shelfId);
+    return !!(s && s.isDefault);
+  }
+
+  /**
+   * 条目是否归属某个分组。
+   * · 普通分组：严格相等（b.shelfId === shelfId）；
+   * · 默认分组：sheetId 为空（未分组）或显式指向默认分组本身，
+   *   这样「新加的条目自动在默认分组」与「移走之后不再显示」同时成立。
+   */
+  function bookInShelf(b, shelfId) {
+    if (!b) return false;
+    if (!shelfId) return true;
+    const shelves = state.index.shelves || [];
+    const target = shelves.find((x) => x.id === shelfId);
+    /*
+     * v1.19.5（#1 修正）：条目的 shelfId 可能指向「别的模块的分组」——
+     * 典型场景：书架里进过分组的条目被移入隐私空间（模块从 library 变成
+     * privacy），shelfId 还留着书架分组的 id。这种悬挂引用对该模块而言
+     * 等价于「未归属分组」，不能因此把条目从默认分组里挤掉（否则条目在隐私
+     * 空间里任何分组都看不到，等于凭空消失）。
+     */
+    const own = b.shelfId ? shelves.find((x) => x.id === b.shelfId) : null;
+    const ownMod = own ? (own.module || DEFAULT_GROUP_MODULE) : null;
+    const effShelf = ownMod === moduleOfBook(b) ? b.shelfId : null;
+    if (target && target.isDefault) return !effShelf || effShelf === shelfId;
+    return effShelf === shelfId;
+  }
+
+  /**
+   * 迁移 / 自愈：保证四个模块各有一条默认分组。
+   * 放在迁移链末尾（migrateShelfModules 之后）——老数据没有 isDefault 概念，
+   * 这里一次性补齐；之后即使索引被外部工具改写，启动时也能自愈。
+   */
+  function ensureDefaultShelves(force) {
+    if (!Array.isArray(state.index.shelves)) state.index.shelves = [];
+    const arr = state.index.shelves;
+    let changed = false;
+    GROUP_MODULES.forEach((mod) => {
+      const ofMod = arr.filter((s) => (s.module || DEFAULT_GROUP_MODULE) === mod);
+      let def = ofMod.find((s) => s && s.isDefault);
+      if (!def) {
+        def = {
+          id: 'sh-default-' + mod,
+          name: DEFAULT_SHELF_NAME,
+          parentId: null,
+          module: mod,
+          icon: 'folder',
+          isDefault: true,
+          createdAt: 1,
+        };
+        arr.unshift(def);
+        changed = true;
+      } else if (def.name !== DEFAULT_SHELF_NAME) {
+        def.name = DEFAULT_SHELF_NAME;
+        changed = true;
+      }
+      // 同一模块只允许一条默认分组：多余的去掉标记（但不丢用户数据）
+      ofMod.forEach((s) => {
+        if (s !== def && s && s.isDefault) { s.isDefault = false; changed = true; }
+      });
+    });
+    if (changed || force) save();
+    return changed;
+  }
+
+  /** 某个模块的全部条目（不考虑分组），用于默认分组的计数与过滤 */
+  function moduleBooks(view) {
+    const v = view || state.view;
+    let list = state.index.books.slice();
+    if (v === 'privacy') return list.filter((b) => b.private);
+    list = list.filter((b) => !b.private);
+    if (v === 'comics') return list.filter((b) => U.typeKey(b) === 'comic');
+    if (v === 'audiobooks') return list.filter((b) => {
+      const k = U.typeKey(b);
+      return k === 'audiobook' || k === 'audio';
+    });
+    if (v === 'library') return list.filter((b) => {
+      const k = U.typeKey(b);
+      return k !== 'comic' && k !== 'audiobook' && k !== 'audio';
+    });
+    return list;
   }
 
   /**
@@ -331,13 +445,16 @@
   const GROUP_MODULES = ['library', 'audiobooks', 'comics', 'privacy'];
   const DEFAULT_GROUP_MODULE = 'library';
 
-  /** 某个模块的分组列表；传 null 表示当前视图对应的模块 */
+  /** 某个模块的分组列表；传 null 表示当前视图对应的模块。默认分组永远排第一 */
   function shelvesOf(view) {
     const v = view || state.view;
     const mod = GROUP_MODULES.includes(v) ? v : DEFAULT_GROUP_MODULE;
     return state.index.shelves.filter((s) => {
       const m = s.module || DEFAULT_GROUP_MODULE;
       return m === mod;
+    }).sort((a, b) => {
+      if (!!a.isDefault !== !!b.isDefault) return a.isDefault ? -1 : 1;
+      return 0;
     });
   }
 
@@ -351,7 +468,7 @@
   }
 
   function shelfBookCount(shelfId) {
-    return state.index.books.filter((b) => b.shelfId === shelfId).length;
+    return state.index.books.filter((b) => bookInShelf(b, shelfId)).length;
   }
 
   function upsertBook(book) {
@@ -417,15 +534,26 @@
   function renameShelf(id, name) {
     const s = state.index.shelves.find((x) => x.id === id);
     if (!s) return;
+    // v1.19.5（#1）：默认分组固定叫「默认分组」，不接受改名
+    if (s.isDefault) return;
     s.name = String(name).trim();
     save();
   }
 
   function removeShelf(id) {
+    const s = state.index.shelves.find((x) => x.id === id);
+    /*
+     * v1.19.5（#1）：默认分组不可删除 —— 它是模块首页，删掉后「未分组条目」
+     * 就没有归属（也无处可回）。这里直接拒绝，UI 侧也不提供删除入口。
+     */
+    if (s && s.isDefault) return false;
     state.index.shelves = state.index.shelves.filter((s) => s.id !== id);
-    state.index.books.forEach((b) => { if (b.shelfId === id) b.shelfId = null; });
+    state.index.books.forEach((b) => {
+      if (b.shelfId === id) b.shelfId = null;   // 被删分组的条目回到默认分组
+    });
     if (state.shelfId === id) state.shelfId = null;
     save();
+    return true;
   }
 
   function moveBooks(ids, shelfId) {
@@ -434,15 +562,20 @@
      * v1.8.1：移入分组时只接受「与条目所属模块匹配」的分组。
      * 否则把有声书拖进书架的分组后，它在书架里看不见、在有声书里
      * 又因为分组不属于该模块而看不见，等于条目凭空消失。
+     *
+     * v1.19.5（#1）：移动到默认分组 == 回退到未分组状态（shelfId=null），
+     * 这样默认分组里看到的永远是「未归属任何自定义分组的条目」；
+     * 条目一旦被移到其它分组，shelfId 不再为空，默认分组里自然不再显示。
      */
     if (shelfId) {
       const s = state.index.shelves.find((x) => x.id === shelfId);
       if (s) {
         const mod = s.module || DEFAULT_GROUP_MODULE;
+        const toDefault = !!s.isDefault;
         state.index.books.forEach((b) => {
           if (!set.has(b.id)) return;
           if (moduleOfBook(b) !== mod) return;
-          b.shelfId = shelfId;
+          b.shelfId = toDefault ? null : shelfId;
         });
         save();
         return;
@@ -730,7 +863,19 @@
     }
     // v1.8.0：漫画模块
     if (state.view === 'comics') list = list.filter((b) => U.typeKey(b) === 'comic');
-    if (state.shelfId) list = list.filter((b) => b.shelfId === state.shelfId);
+    /*
+     * v1.19.5（#1）：默认分组过滤语义。
+     * · 选中某个分组：按 bookInShelf 过滤（默认分组 = 未归属任何自定义分组的条目）；
+     * · 未选分组（shelfId=null）且处于带分组的四个模块时：模块首页即默认分组，
+     *   同样只显示「未归属自定义分组」的条目 —— 条目被移动到其它分组后，
+     *   在默认分组（模块首页）里自然不再显示。
+     */
+    if (state.shelfId) {
+      list = list.filter((b) => bookInShelf(b, state.shelfId));
+    } else if (GROUP_MODULES.includes(state.view)) {
+      const defId = defaultShelfIdOf(state.view);
+      if (defId) list = list.filter((b) => bookInShelf(b, defId));
+    }
 
     const ft = state.settings.filterType;
     if (ft === 'book' || ft === 'text' || ft === 'audio' || ft === 'comic' || ft === 'audiobook') {
@@ -842,6 +987,9 @@
     load, save, saveNow, saveSettings,
     books, findBook, findSameTitle, shelves, shelfBookCount,
     shelvesOf, shelfBelongsTo, moduleOfBook, GROUP_MODULES,
+    /* v1.19.5（#1）：默认分组 */
+    DEFAULT_SHELF_NAME, defaultShelfOf, defaultShelfIdOf, isDefaultShelf, bookInShelf,
+    ensureDefaultShelves, moduleBooks,
     upsertBook, removeBooks, toggleFavorite, setProgress,
     privacyHasPassword, privacyUnlocked, setPrivacyPassword, checkPrivacyPassword,
     unlockPrivacy, lockPrivacy, changePrivacyPassword, resetPrivacy, setPrivate, privateBooks,

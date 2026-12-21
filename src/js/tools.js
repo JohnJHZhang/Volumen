@@ -556,6 +556,8 @@
     /* 进去时把上次的结果留着（同一会话内换了页面回来还能接着导出） */
     if (mkState.result) paintMakerResult(mkState.result);
     paintMakerSteps(mkState.steps);
+    /* v1.19.5（#3）：「书源制作」子面板的初始化（bksmaker.js 在 tools.js 之后加载） */
+    if (window.BKS && BKS.open) BKS.open();
   }
 
   function paintMakerSteps(steps) {

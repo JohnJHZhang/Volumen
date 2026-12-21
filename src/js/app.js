@@ -274,7 +274,7 @@
       if (sub && window.TOOLS && TOOLS.showPanel) TOOLS.showPanel(sub);
     } else if (view === 'settings') {
       $('#viewTitle').textContent = t('set.title');
-      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.19.4');
+      $('#viewMeta').textContent = 'v' + (S.state.sys.version || '1.19.5');
       SETTINGS.render();
     } else if (view === 'privacy') {
       // 未设密码时先引导设置，已设密码且锁定时要求解锁
@@ -315,6 +315,12 @@
      * 放在 goto 末尾、所有分支之后，保证任何切视图路径都会走到。
      */
     if (window.PRIV && PRIV.onViewChange) PRIV.onViewChange(view);
+    /*
+     * v1.19.5（#1）：分组条随视图切换重绘 —— 只有书架 / 有声书 / 漫画显示；
+     * 进入带分组的模块时若选中的分组不属于本模块，回到模块首页（默认分组）。
+     */
+    if (S.state.shelfId && S.shelfBelongsTo && !S.shelfBelongsTo(S.state.shelfId, view)) S.state.shelfId = null;
+    renderShelves();
     $('#content').scrollTop = 0;
   };
 
@@ -329,79 +335,100 @@
   const GROUP_VIEWS = ['library', 'audiobooks', 'comics', 'privacy'];
 
   /**
+   * v1.19.5（#1）：分组条从侧栏搬到内容区顶部（表格列标题上方）。
+   * 书架 / 有声书 / 收藏 / 最近阅读共用 #view-library 容器，分组条用 #grpBar；
+   * 漫画用 #cmGrpBar；隐私空间自带 #privBody 内的分组条（privacy.js 渲染）。
+   */
+  function grpBarFor(view) {
+    if (view === 'comics') return $('#cmGrpBar');
+    if (view === 'library' || view === 'audiobooks') return $('#grpBar');
+    return null;
+  }
+
+  /**
    * v1.8.0：分组不再是左侧独立模块，而是各模块内部的一个筛选维度。
    * 这里按当前模块统计组内条目数——书架只数图书，有声书只数音频，
    * 漫画只数漫画，隐私空间只数隐私条目，避免出现「0 本的分组」。
+   *
+   * v1.19.5（#1）：计数改用 S.bookInShelf 语义 —— 默认分组统计的是
+   * 「未归属任何自定义分组」的条目，条目被移到其他分组后默认分组计数随之减少。
    */
   function groupCount(shelfId) {
     const v = S.state.view;
-    return S.books().filter((b) => {
-      if (b.shelfId !== shelfId) return false;
-      if (v === 'privacy') return !!b.private;
-      if (b.private) return false;
-      const k = U.typeKey(b);
-      if (v === 'audiobooks') return k === 'audiobook' || k === 'audio';
-      if (v === 'comics') return k === 'comic';
-      return k !== 'comic' && k !== 'audiobook' && k !== 'audio';
-    }).length;
+    const pool = S.moduleBooks ? S.moduleBooks(v) : S.books();
+    return pool.filter((b) => (S.bookInShelf ? S.bookInShelf(b, shelfId) : b.shelfId === shelfId)).length;
+  }
+
+  /** 当前分组是否为选中态：未选任何分组（模块首页）等价于选中默认分组 */
+  function isShelfActive(shelfId, view) {
+    const cur = S.state.shelfId;
+    if (!cur) {
+      const def = S.defaultShelfOf ? S.defaultShelfOf(view) : null;
+      return !!def && def.id === shelfId;
+    }
+    return cur === shelfId;
+  }
+
+  function shelfChipHTML(s, n) {
+    const on = isShelfActive(s.id, S.state.view);
+    const def = !!s.isDefault;
+    return `<div class="grp-chip ${on ? 'on' : ''} ${def ? 'is-default' : ''}" data-gshelf="${esc(s.id)}" role="button" tabindex="0" title="${esc(def ? t('shelf.default') : s.name)}">
+      <span class="grp-name">${esc(def ? t('shelf.default') : s.name)}</span>
+      ${n ? `<i class="grp-cnt">${n}</i>` : ''}
+      ${def ? '' : `<span class="grp-more" data-sm="${esc(s.id)}" title="${esc(t('shelf.menu'))}">${ICON.more}</span>`}
+    </div>`;
   }
 
   function renderShelves() {
-    const box = $('#shelfList');
-    if (!box) return;
-    const head = box.parentNode.querySelector('.nav-header');
-    // 分组入口只在书架类模块出现，搜索/书源/设置里没有意义
-    const showGroups = GROUP_VIEWS.includes(S.state.view);
-    if (head) head.style.display = showGroups ? '' : 'none';
-    if (!showGroups) { box.innerHTML = ''; return; }
+    const view = S.state.view;
+    const barLib = $('#grpBar');
+    const barCm = $('#cmGrpBar');
+    // 先全部收起，再按当前模块点亮对应的那一条
+    [barLib, barCm].forEach((b) => { if (b) b.style.display = 'none'; });
+
+    const bar = grpBarFor(view);
+    // 分组入口只在书架 / 有声书 / 漫画出现（隐私空间自带分组条，其余模块没有分组）
+    if (!bar) return;
+    bar.style.display = '';
 
     /*
      * v1.8.1：只取当前模块自己的分组。
-     * 之前这里直接 S.shelves()，拿到的是全局列表——在书架建的分组会
-     * 出现在有声书、漫画、隐私空间，看起来像是"分组数据共享"。
+     * v1.19.5（#1）：默认分组永远排第一（state.shelvesOf 已保证），且不可删除。
      */
-    const arr = S.shelvesOf ? S.shelvesOf(S.state.view) : S.shelves();
+    const arr = S.shelvesOf ? S.shelvesOf(view) : S.shelves();
 
-    // 当前选中的分组如果不属于本模块（例如刚切换模块），自动解除筛选
-    if (S.state.shelfId && S.shelfBelongsTo && !S.shelfBelongsTo(S.state.shelfId, S.state.view)) {
+    // 当前选中的分组如果不属于本模块（例如刚切换模块），自动回到模块首页
+    if (S.state.shelfId && S.shelfBelongsTo && !S.shelfBelongsTo(S.state.shelfId, view)) {
       S.state.shelfId = null;
     }
 
-    if (!arr.length) {
-      /*
-       * v1.10.0（#6）：还没建任何分组时这里原来显示一行「新建分组」文字，
-       * 看起来像是已经有一个叫「新建分组」的条目，用户会去点它。
-       * 用户要求此时留白——建组入口本来就在上方那个 + 按钮上。
-       */
-      box.innerHTML = '';
-      return;
-    }
-    box.innerHTML = arr.map((s) => {
-      const n = groupCount(s.id);
-      return `<div class="shelf-item ${S.state.shelfId === s.id ? 'active' : ''}" data-shelf="${esc(s.id)}">
-        <span class="dot"></span>
-        <span class="lbl">${esc(s.name)}</span>
-        <span class="cnt">${n || ''}</span>
-        <span class="more" data-sm="${esc(s.id)}">${ICON.more}</span>
-      </div>`;
-    }).join('');
+    const list = bar.querySelector('.grp-list');
+    if (!list) return;
+    list.innerHTML = arr.map((s) => shelfChipHTML(s, groupCount(s.id))).join('');
 
-    box.querySelectorAll('.shelf-item').forEach((n) => {
+    list.querySelectorAll('.grp-chip').forEach((n) => {
       n.addEventListener('click', (e) => {
         if (e.target.closest('[data-sm]')) return;
-        const id = n.dataset.shelf;
-        // v1.8.0：分组是模块内的筛选，再次点击同一个分组即取消筛选，留在当前模块
-        S.state.shelfId = (S.state.shelfId === id) ? null : id;
+        const id = n.dataset.gshelf;
+        const s = arr.find((x) => x.id === id);
+        if (!s) return;
+        if (s.isDefault) {
+          // 默认分组 = 模块首页：清空筛选即回到首页
+          S.state.shelfId = null;
+        } else {
+          // 再次点击同一分组回到默认分组（模块首页），不再取消到「全部」
+          S.state.shelfId = (S.state.shelfId === id) ? null : id;
+        }
         renderShelves();
         LIB.render();
       });
     });
-    box.querySelectorAll('[data-sm]').forEach((n) => {
+    list.querySelectorAll('[data-sm]').forEach((n) => {
       n.addEventListener('click', (e) => {
         e.stopPropagation();
         const id = n.dataset.sm;
-        const s = S.shelvesOf(S.state.view).find((x) => x.id === id);
-        if (!s) return;
+        const s = S.shelvesOf(view).find((x) => x.id === id);
+        if (!s || s.isDefault) return;
         UI.menu(e, [
           {
             label: t('shelf.menu.rename'), icon: 'text', onClick: async () => {
@@ -418,6 +445,25 @@
         ]);
       });
     });
+  }
+
+  /** 在当前模块新建分组（分组条 + 按钮共用；重名校验只在同模块内做） */
+  async function createShelfInView() {
+    const view = S.state.view;
+    if (!GROUP_VIEWS.includes(view)) return;
+    const v = await UI.prompt(t('shelf.new'), '', t('shelf.newName'));
+    if (!v) return;
+    const name = String(v).trim();
+    if (!name) return;
+    if (S.shelvesOf(view).some((s) => s.name === name || (s.isDefault && name === t('shelf.default')))) {
+      UI.toast(t('msg.dupName'), 'err');
+      return;
+    }
+    S.addShelf(name, null, view);
+    if (view === 'privacy' && window.PRIV) PRIV.render();
+    renderShelves();
+    App.refreshCounts();
+    UI.toast(t('msg.shelfCreated', { name }));
   }
 
   App.refreshCounts = function () {
@@ -529,14 +575,10 @@
       S.saveSettings();
     });
     $('#btnImport').addEventListener('click', () => LIB.importDialog());
-    $('#btnNewShelf').addEventListener('click', async () => {
-      // v1.8.1：新分组归当前模块——重名校验也只在同模块内做
-      const v = await UI.prompt(t('shelf.new'), '', t('shelf.newName'));
-      if (!v) { return; }
-      if (S.shelvesOf(S.state.view).some((s) => s.name === v)) { UI.toast(t('msg.dupName'), 'err'); return; }
-      S.addShelf(v, null, S.state.view);
-      renderShelves(); App.refreshCounts();
-      UI.toast(t('msg.shelfCreated', { name: v }));
+    // v1.19.5（#1）：新建分组入口挂在内容区顶部分组条（书架 / 有声书 / 漫画各一个）
+    ['#btnNewShelf', '#cmNewShelf'].forEach((sel) => {
+      const btn = $(sel);
+      if (btn) btn.addEventListener('click', () => createShelfInView());
     });
 
     const sq = U.debounce(() => {
@@ -800,7 +842,10 @@
     $('#btnDetail').title = t('detail.title');
     $('#btnImport').title = t('tool.import');
     $('#btnSelectAll').title = t('tool.selectAll');
-    $('#btnNewShelf').title = t('shelf.new');
+    ['#btnNewShelf', '#cmNewShelf'].forEach((sel) => {
+      const b = $(sel);
+      if (b) b.title = t('shelf.new');
+    });
     /* v1.9.0：隐私空间工具栏的 title 也要随语言切换 */
     const pvSeg = $$('#privViewSeg button');
     ['grid', 'list', 'compact', 'table'].forEach((m, i) => {
@@ -866,7 +911,7 @@
 
     // 左下角作者信息
     const ver = $('#appVersion');
-    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.19.4');
+    if (ver) ver.textContent = 'v' + (S.state.sys.version || '1.19.5');
     /*
      * v1.14.0（#2）：版本更新检测。
      * 放在这里（而不是 init 一开头）是为了让书库渲染、字体加载先跑完；

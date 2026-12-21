@@ -503,7 +503,7 @@
       if (S.state.shelfId) {
         // v1.8.1：分组按模块隔离，当前分组必须属于本模块才显示其名称
         const sh = S.shelvesOf(view).find((s) => s.id === S.state.shelfId);
-        if (sh) title = sh.name;
+        if (sh) title = sh.isDefault ? t('shelf.default') : sh.name;
       }
       $('#viewTitle').textContent = title;
       $('#viewMeta').textContent = `${list.length} / ${S.books().length}`;
@@ -863,17 +863,21 @@
     const mods = new Set(ids.map((id) => S.moduleOfBook(S.findBook(id))));
     const targetMod = mods.size === 1 ? [...mods][0] : S.state.view;
     const view = targetMod === 'privacy' ? 'privacy' : targetMod;
-    const items = [{ id: null, name: t('shelf.none') }].concat(S.shelvesOf(view));
+    /*
+     * v1.19.5（#1）：分组菜单第一项固定是「默认分组」（= 未归属任何自定义分组），
+     * 其余自定义分组按创建顺序排在后面。移入默认分组由 S.moveBooks 归位为 shelfId=null。
+     */
+    const items = S.shelvesOf(view);
     UI.menu(ev, items.map((s) => ({
-      label: s.name,
-      icon: s.id ? 'folder' : 'book',
+      label: s.isDefault ? t('shelf.default') : s.name,
+      icon: s.isDefault ? 'book' : 'folder',
       onClick: () => {
-        S.moveBooks(ids, s.id);
+        S.moveBooks(ids, s.isDefault ? null : s.id);
         LIB.exitSelect();
         LIB.render();
         // 换组后各分组书架的计数随之变化
         if (App.refreshCounts) App.refreshCounts();
-        UI.toast(t('msg.moved', { name: s.name }));
+        UI.toast(t('msg.moved', { name: s.isDefault ? t('shelf.default') : s.name }));
       },
     })));
   };
@@ -895,13 +899,18 @@
         onClick: () => {
           const targets = multi ? [...S.state.selection] : [id];
           // v1.8.1：只列出该条目所属模块的分组
+          // v1.19.5（#1）：默认分组排第一，其余为自定义分组
           const mod = S.moduleOfBook(b);
           const pool = S.shelvesOf(mod === 'privacy' ? 'privacy' : mod);
-          UI.menu(e, [{ label: t('shelf.none'), onClick: () => { S.moveBooks(targets, null); LIB.render(); if (App.refreshCounts) App.refreshCounts(); } }]
-            .concat(pool.map((s) => ({
-              label: s.name,
-              onClick: () => { S.moveBooks(targets, s.id); LIB.render(); if (App.refreshCounts) App.refreshCounts(); UI.toast(t('msg.moved', { name: s.name })); },
-            }))));
+          UI.menu(e, pool.map((s) => ({
+            label: s.isDefault ? t('shelf.default') : s.name,
+            onClick: () => {
+              S.moveBooks(targets, s.isDefault ? null : s.id);
+              LIB.render();
+              if (App.refreshCounts) App.refreshCounts();
+              UI.toast(t('msg.moved', { name: s.isDefault ? t('shelf.default') : s.name }));
+            },
+          })));
         },
       },
       { label: t('tool.select'), icon: 'check', onClick: () => { LIB.enterSelect(); S.state.selection.add(id); LIB.syncSelection(); } },
@@ -978,6 +987,8 @@
     }
     const prog = Math.round((b.progress || 0) * 100);
     const sh = b.shelfId ? S.shelves().find((s) => s.id === b.shelfId) : null;
+    // v1.19.5（#1）：未归属自定义分组（或指向已删除分组）统一显示「默认分组」
+    const shLabel = (sh && !sh.isDefault) ? sh.name : t('shelf.default');
     const k = typeKey(b);
     const st = statusKey(b);
 
@@ -1017,7 +1028,8 @@
           ? `<button class="src-switch" id="dSwitchSrc" title="${esc(t('detail.switchSrcHint'))}">${label}</button>`
           : esc(b.sourceName));
     }
-    addRow('detail.shelf', esc(sh ? sh.name : t('shelf.none')));
+    // v1.19.5（#1）：未归属任何自定义分组时显示「默认分组」
+    addRow('detail.shelf', esc(shLabel));
     if (b.origin) {
       const short = String(b.origin).split(/[\\/]/).slice(-2).join('/');
       rows.push(`<div class="meta-row"><span class="k">${esc(t('detail.origin'))}</span>
